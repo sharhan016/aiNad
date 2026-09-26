@@ -1,0 +1,202 @@
+import { z } from "zod";
+export const PROTOCOL_VERSION = 1 as const;
+export const LanguageSchema = z.enum(["auto", "en", "ml"]);
+export type Language = z.infer<typeof LanguageSchema>;
+export const LocationSchema = z
+  .object({
+    kind: z.enum(["airport", "city"]),
+    canonical: z.string().min(1).max(100),
+    spoken: z.string().min(1).max(200),
+  })
+  .strict();
+export const FlightDraftSchema = z
+  .object({
+    type: z.literal("flight_search"),
+    origin: LocationSchema.nullable(),
+    destination: LocationSchema.nullable(),
+    dateExpression: z.string().max(200).nullable(),
+    departureDate: z.string().nullable(),
+    timePreference: z.enum(["any", "morning", "afternoon", "evening", "night"]),
+  })
+  .strict();
+export type FlightDraft = z.infer<typeof FlightDraftSchema>;
+export type FlightSearchTask = Omit<
+  FlightDraft,
+  "origin" | "destination" | "departureDate"
+> & {
+  origin: z.infer<typeof LocationSchema>;
+  destination: z.infer<typeof LocationSchema>;
+  departureDate: string;
+  timezone: string;
+};
+export const IntentResultSchema = z
+  .object({
+    status: z.enum(["ready", "clarification", "unsupported"]),
+    task: FlightDraftSchema.nullable(),
+    message: z.string().max(500),
+  })
+  .strict();
+export type IntentResult = z.infer<typeof IntentResultSchema>;
+export interface TaskEnvelope<T = unknown> {
+  id: string;
+  revision: number;
+  type: string;
+  status: "review" | "confirmed";
+  payload: T;
+}
+export interface CommandContext {
+  capturedAt: string;
+  timezone: string;
+}
+export interface Transcript {
+  text: string;
+  language: string;
+  languageProbability: number | null;
+  durationSeconds: number;
+  inferenceMs: number;
+}
+export interface SpeechInfo {
+  model: string;
+  device: string;
+  requestedComputeType: string;
+  computeType: string;
+  fallback: boolean;
+  loadMs: number;
+}
+export type Stage =
+  | "initializing"
+  | "idle"
+  | "recording"
+  | "transcribing"
+  | "parsing"
+  | "clarification"
+  | "awaiting_confirmation"
+  | "confirmed"
+  | "cancelled"
+  | "error";
+export interface Snapshot {
+  stage: Stage;
+  revision: number;
+  transcript: string;
+  originalTranscript: string;
+  language: Language;
+  context: CommandContext | null;
+  task: TaskEnvelope | null;
+  message: string;
+  speech: SpeechInfo | null;
+  timings: { transcriptionMs?: number; parsingMs?: number };
+  parserConfigured: boolean;
+}
+export interface SpeechToText {
+  initialize(signal: AbortSignal): Promise<SpeechInfo>;
+  transcribe(
+    audioPath: string,
+    language: Language,
+    signal: AbortSignal,
+  ): Promise<Transcript>;
+  close(): Promise<void>;
+}
+export interface IntentParser {
+  parse(
+    text: string,
+    context: CommandContext,
+    signal: AbortSignal,
+  ): Promise<IntentResult>;
+}
+export interface Clock {
+  now(): Date;
+  timezone(): string;
+}
+export interface OperationalEvent {
+  name: "state" | "duration" | "failure";
+  stage?: Stage;
+  durationMs?: number;
+  code?: string;
+  revision: number;
+}
+export interface EventSink {
+  emit(event: OperationalEvent): void;
+}
+// V1 contracts only: candidates are application-owned, not executable model output.
+export interface Observation {
+  id: string;
+  capturedAt: string;
+  facts: Readonly<Record<string, unknown>>;
+}
+export interface CandidateAction {
+  id: string;
+  observationId: string;
+  description: string;
+  consequence: "read" | "reversible" | "requires_confirmation";
+}
+export type Decision =
+  | {
+      kind: "selected";
+      candidateId: string;
+      confidence: number;
+      probabilities: Record<string, number>;
+    }
+  | { kind: "review" | "stop"; reason: string };
+export interface DecisionProvider {
+  select(
+    task: TaskEnvelope,
+    observation: Observation,
+    candidates: readonly CandidateAction[],
+    signal: AbortSignal,
+  ): Promise<Decision>;
+}
+export interface AutomationDriver {
+  observe(signal: AbortSignal): Promise<Observation>;
+  candidates(
+    task: TaskEnvelope,
+    observation: Observation,
+  ): Promise<readonly CandidateAction[]>;
+  execute(
+    candidateId: string,
+    observationId: string,
+    signal: AbortSignal,
+  ): Promise<{ executionId: string }>;
+  verify(
+    executionId: string,
+    signal: AbortSignal,
+  ): Promise<{ satisfied: boolean; observation: Observation }>;
+}
+export const RequestSchema = z
+  .object({
+    v: z.literal(1),
+    id: z.string().min(1).max(100),
+    method: z.enum([
+      "initialize",
+      "snapshot",
+      "begin",
+      "transcribe",
+      "edit",
+      "parse",
+      "confirm",
+      "cancel",
+      "capture_error",
+      "shutdown",
+    ]),
+    params: z.record(z.unknown()).default({}),
+  })
+  .strict();
+export type Request = z.infer<typeof RequestSchema>;
+export const TranscriptSchema = z
+  .object({
+    text: z.string().max(20000),
+    language: z.string(),
+    languageProbability: z.number().min(0).max(1).nullable(),
+    durationSeconds: z.number().nonnegative(),
+    inferenceMs: z.number().nonnegative(),
+  })
+  .strict();
+export const SpeechInfoSchema = z
+  .object({
+    model: z.string(),
+    device: z.string(),
+    requestedComputeType: z.string(),
+    computeType: z.string(),
+    fallback: z.boolean(),
+    loadMs: z.number().nonnegative(),
+  })
+  .strict();

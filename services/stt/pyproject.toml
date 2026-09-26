@@ -1,0 +1,9 @@
+[project]
+name = "ainad-stt"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = ["faster-whisper>=1.1,<2"]
+[dependency-groups]
+dev = ["pytest>=8,<9"]
+[tool.pytest.ini_options]
+pythonpath = ["."]

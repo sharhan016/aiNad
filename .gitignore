@@ -1,0 +1,15 @@
+node_modules/
+dist/
+target/
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+.DS_Store
+artifacts/
+*.wav
+*.mp3
+apps/desktop/src-tauri/gen/
+*.aiff

@@ -1,0 +1,7 @@
+node_modules
+dist
+target
+gen
+services/stt/.venv
+artifacts
+package-lock.json

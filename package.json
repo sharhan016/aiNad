@@ -1,0 +1,37 @@
+{
+  "name": "ainad",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run build:backend && npm run tauri --workspace @ainad/desktop -- dev",
+    "dev:ui": "npm run dev --workspace @ainad/desktop",
+    "build:backend": "node scripts/build-backend.mjs",
+    "build": "npm run typecheck && npm run build:backend && npm run build --workspace @ainad/desktop",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:python": "uv run --project services/stt --group dev pytest services/stt/tests",
+    "test:native": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "speech:setup": "uv sync --project services/stt --group dev",
+    "speech:benchmark": "uv run --project services/stt python services/stt/benchmark.py"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.25.0",
+    "jsdom": "^26.0.0",
+    "prettier": "^3.9.9",
+    "typescript": "^5.8.0",
+    "vitest": "^4.1.11"
+  }
+}
