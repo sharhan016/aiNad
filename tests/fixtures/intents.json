@@ -1,6 +1,103 @@
 [
- {"transcript":"Search CCJ to AUH tomorrow morning", "status":"ready", "task":{"type":"flight_search","origin":{"kind":"airport","canonical":"CCJ","spoken":"CCJ"},"destination":{"kind":"airport","canonical":"AUH","spoken":"AUH"},"dateExpression":"tomorrow","departureDate":"2026-09-28","timePreference":"morning"}},
- {"transcript":"നാളെ കോഴിക്കോട് to Dubai flights check ചെയ്യ്", "status":"ready", "task":{"type":"flight_search","origin":{"kind":"city","canonical":"Kozhikode","spoken":"കോഴിക്കോട്"},"destination":{"kind":"city","canonical":"Dubai","spoken":"Dubai"},"dateExpression":"നാളെ","departureDate":"2026-09-28","timePreference":"any"}},
- {"transcript":"Dubai ലേക്ക് tomorrow morning flights നോക്ക്", "status":"clarification", "task":{"type":"flight_search","origin":null,"destination":{"kind":"city","canonical":"Dubai","spoken":"Dubai"},"dateExpression":"tomorrow","departureDate":"2026-09-28","timePreference":"morning"}},
- {"transcript":"കോഴിക്കോടുനിന്ന് ദുബായിലേക്ക് നാളെ വിമാനങ്ങൾ നോക്കൂ", "status":"ready", "task":{"type":"flight_search","origin":{"kind":"city","canonical":"Kozhikode","spoken":"കോഴിക്കോട്"},"destination":{"kind":"city","canonical":"Dubai","spoken":"ദുബായ്"},"dateExpression":"നാളെ","departureDate":"2026-09-28","timePreference":"any"}}
+  {
+    "transcript": "Search CCJ to AUH tomorrow morning",
+    "status": "ready",
+    "task": {
+      "type": "flight_search",
+      "portal": null,
+      "origin": { "kind": "airport", "canonical": "CCJ", "spoken": "CCJ" },
+      "destination": { "kind": "airport", "canonical": "AUH", "spoken": "AUH" },
+      "dateExpression": "tomorrow",
+      "departureDate": "2026-09-28",
+      "timePreference": "morning"
+    }
+  },
+  {
+    "transcript": "നാളെ കോഴിക്കോട് to Dubai flights check ചെയ്യ്",
+    "status": "ready",
+    "task": {
+      "type": "flight_search",
+      "portal": null,
+      "origin": {
+        "kind": "city",
+        "canonical": "Kozhikode",
+        "spoken": "കോഴിക്കോട്"
+      },
+      "destination": {
+        "kind": "city",
+        "canonical": "Dubai",
+        "spoken": "Dubai"
+      },
+      "dateExpression": "നാളെ",
+      "departureDate": "2026-09-28",
+      "timePreference": "any"
+    }
+  },
+  {
+    "transcript": "Dubai ലേക്ക് tomorrow morning flights നോക്ക്",
+    "status": "clarification",
+    "task": {
+      "type": "flight_search",
+      "portal": null,
+      "origin": null,
+      "destination": {
+        "kind": "city",
+        "canonical": "Dubai",
+        "spoken": "Dubai"
+      },
+      "dateExpression": "tomorrow",
+      "departureDate": "2026-09-28",
+      "timePreference": "morning"
+    }
+  },
+  {
+    "transcript": "കോഴിക്കോടുനിന്ന് ദുബായിലേക്ക് നാളെ വിമാനങ്ങൾ നോക്കൂ",
+    "status": "ready",
+    "task": {
+      "type": "flight_search",
+      "portal": null,
+      "origin": {
+        "kind": "city",
+        "canonical": "Kozhikode",
+        "spoken": "കോഴിക്കോട്"
+      },
+      "destination": {
+        "kind": "city",
+        "canonical": "Dubai",
+        "spoken": "ദുബായ്"
+      },
+      "dateExpression": "നാളെ",
+      "departureDate": "2026-09-28",
+      "timePreference": "any"
+    }
+  },
+  {
+    "transcript": "Open FlyCreative",
+    "status": "ready",
+    "task": {
+      "type": "open_portal",
+      "portal": { "id": "flycreative", "spoken": "FlyCreative" }
+    }
+  },
+  {
+    "transcript": "Open Alhind",
+    "status": "ready",
+    "task": {
+      "type": "open_portal",
+      "portal": { "id": "alhind", "spoken": "Alhind" }
+    }
+  },
+  {
+    "transcript": "Search CCJ to AUH tomorrow on FlyCreative",
+    "status": "ready",
+    "task": {
+      "type": "flight_search",
+      "portal": { "id": "flycreative", "spoken": "FlyCreative" },
+      "origin": { "kind": "airport", "canonical": "CCJ", "spoken": "CCJ" },
+      "destination": { "kind": "airport", "canonical": "AUH", "spoken": "AUH" },
+      "dateExpression": "tomorrow",
+      "departureDate": "2026-09-28",
+      "timePreference": "any"
+    }
+  }
 ]

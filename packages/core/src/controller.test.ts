@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Controller, SafeError } from "./controller";
 import { flightHandler, resolveDate, isDate } from "./flight";
+import { openPortalHandler } from "./portals";
 import type {
   IntentResult,
   SpeechToText,
@@ -23,15 +24,13 @@ const context = {
 function setup(result = { ...fixtures[0], message: "" } as IntentResult) {
   const stt: SpeechToText = {
     initialize: vi.fn().mockResolvedValue(info),
-    transcribe: vi
-      .fn()
-      .mockResolvedValue({
-        text: fixtures[0].transcript,
-        language: "en",
-        languageProbability: 0.9,
-        durationSeconds: 4,
-        inferenceMs: 100,
-      }),
+    transcribe: vi.fn().mockResolvedValue({
+      text: fixtures[0].transcript,
+      language: "en",
+      languageProbability: 0.9,
+      durationSeconds: 4,
+      inferenceMs: 100,
+    }),
     close: vi.fn(),
   };
   const parser: IntentParser = { parse: vi.fn().mockResolvedValue(result) };
@@ -45,7 +44,7 @@ function setup(result = { ...fixtures[0], message: "" } as IntentResult) {
       timezone: () => context.timezone,
     },
     events,
-    [flightHandler],
+    [flightHandler, openPortalHandler],
     (s) => states.push(s),
     true,
   );
@@ -81,10 +80,12 @@ describe("task lifecycle", () => {
     expect(c.state.stage).toBe(
       fixture.status === "ready" ? "awaiting_confirmation" : "clarification",
     );
-    if (fixture.status === "ready")
-      expect((c.state.task!.payload as any).origin).toEqual(
-        fixture.task.origin,
+    if (fixture.status === "ready" && fixture.task?.type === "flight_search") {
+      expect((c.state.task!.payload as any).origin.spoken).toBe(
+        fixture.task.origin!.spoken,
       );
+      expect((c.state.task!.payload as any).origin.kind).toBe("airport");
+    }
   });
   it("invalidates confirmation on edits and rejects stale revision", async () => {
     const { c } = setup();
@@ -177,11 +178,15 @@ describe("task lifecycle", () => {
       "Private itinerary",
     );
   });
-  it("rejects incomplete ready task and preserves cities", () => {
+  it("rejects incomplete ready task and deterministically resolves cities", () => {
     const missing = { ...fixtures[0].task, origin: null };
     expect(flightHandler.validate(missing, context).ok).toBe(false);
     const city = flightHandler.validate(fixtures[1].task, context);
-    expect(city.ok && (city.payload as any).destination.kind).toBe("city");
+    expect(city.ok && (city.payload as any).destination).toEqual({
+      kind: "airport",
+      canonical: "DXB",
+      spoken: "Dubai",
+    });
   });
 });
 describe("date resolution", () => {

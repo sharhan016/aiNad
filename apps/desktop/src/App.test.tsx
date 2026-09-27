@@ -25,6 +25,7 @@ const base: Snapshot = {
     status: "review",
     payload: {
       type: "flight_search",
+      portal: null,
       origin: { canonical: "CCJ", kind: "airport", spoken: "CCJ" },
       destination: { canonical: "AUH", kind: "airport", spoken: "AUH" },
       departureDate: "2026-09-28",
@@ -100,4 +101,23 @@ it("browser preview never pretends recording is available", () => {
     ).disabled,
   ).toBe(true);
   expect(b.initialize).not.toHaveBeenCalled();
+});
+
+it("reviews an open-portal task by canonical portal name", async () => {
+  const b = bridge();
+  const open = structuredClone(base);
+  open.task = {
+    id: "open",
+    revision: 4,
+    type: "open_portal",
+    status: "review",
+    payload: {
+      type: "open_portal",
+      portal: { id: "flycreative", spoken: "Fly Creative" },
+    },
+  };
+  b.snapshot = vi.fn().mockResolvedValue(open);
+  render(<App bridge={b} />);
+  expect(await screen.findByText("FlyCreative")).toBeTruthy();
+  expect(screen.getByText(/Fly Creative · configured URL/)).toBeTruthy();
 });

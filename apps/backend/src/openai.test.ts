@@ -18,16 +18,14 @@ it("fails helpfully without key", async () => {
 it.each(fixtures)(
   "passes original Unicode to structured parser: $transcript",
   async (fixture) => {
-    const parse = vi
-      .fn()
-      .mockResolvedValue({
-        status: "completed",
-        output_parsed: {
-          status: fixture.status,
-          task: fixture.task,
-          message: "",
-        },
-      });
+    const parse = vi.fn().mockResolvedValue({
+      status: "completed",
+      output_parsed: {
+        status: fixture.status,
+        task: fixture.task,
+        message: "",
+      },
+    });
     const adapter = new OpenAIIntentParser("test", "test-model", {
       responses: { parse },
     } as unknown as OpenAI);
@@ -64,4 +62,29 @@ it("does not expose provider errors", async () => {
   await expect(
     adapter.parse("hello", context, new AbortController().signal),
   ).rejects.not.toThrow("sk-secret");
+});
+
+it("rejects provider-invented portal URLs", async () => {
+  const adapter = new OpenAIIntentParser("test", "test", {
+    responses: {
+      parse: vi.fn().mockResolvedValue({
+        status: "completed",
+        output_parsed: {
+          status: "ready",
+          task: {
+            type: "open_portal",
+            portal: {
+              id: "alhind",
+              spoken: "Alhind",
+              url: "https://invented.example.test",
+            },
+          },
+          message: "",
+        },
+      }),
+    },
+  } as unknown as OpenAI);
+  await expect(
+    adapter.parse("Open Alhind", context, new AbortController().signal),
+  ).rejects.toThrow();
 });

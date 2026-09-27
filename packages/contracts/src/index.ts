@@ -9,9 +9,19 @@ export const LocationSchema = z
     spoken: z.string().min(1).max(200),
   })
   .strict();
+export const PortalIdSchema = z.enum(["alhind", "flycreative"]);
+export type PortalId = z.infer<typeof PortalIdSchema>;
+export const PortalReferenceSchema = z
+  .object({
+    id: PortalIdSchema,
+    spoken: z.string().min(1).max(100),
+  })
+  .strict();
+export type PortalReference = z.infer<typeof PortalReferenceSchema>;
 export const FlightDraftSchema = z
   .object({
     type: z.literal("flight_search"),
+    portal: PortalReferenceSchema.nullable(),
     origin: LocationSchema.nullable(),
     destination: LocationSchema.nullable(),
     dateExpression: z.string().max(200).nullable(),
@@ -29,10 +39,62 @@ export type FlightSearchTask = Omit<
   departureDate: string;
   timezone: string;
 };
+export const OpenPortalDraftSchema = z
+  .object({
+    type: z.literal("open_portal"),
+    portal: PortalReferenceSchema.nullable(),
+  })
+  .strict();
+export type OpenPortalDraft = z.infer<typeof OpenPortalDraftSchema>;
+export const OpenPortalTaskSchema = z
+  .object({
+    type: z.literal("open_portal"),
+    portal: PortalReferenceSchema,
+  })
+  .strict();
+export type OpenPortalTask = z.infer<typeof OpenPortalTaskSchema>;
+export const FlightSearchTaskSchema = z
+  .object({
+    type: z.literal("flight_search"),
+    portal: PortalReferenceSchema.nullable(),
+    origin: LocationSchema,
+    destination: LocationSchema,
+    dateExpression: z.string().max(200).nullable(),
+    departureDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .refine(
+        (value) =>
+          !Number.isNaN(Date.parse(value)) &&
+          new Date(value).toISOString().slice(0, 10) === value,
+        "Invalid calendar date",
+      ),
+    timePreference: z.enum(["any", "morning", "afternoon", "evening", "night"]),
+    timezone: z.string().min(1).max(100),
+  })
+  .strict();
+export const FlightResultSchema = z
+  .object({
+    airline: z.string().min(1).max(100),
+    flightNumber: z.string().min(1).max(30),
+    departure: z.string().min(1).max(100),
+    arrival: z.string().min(1).max(100),
+    price: z.number().nonnegative(),
+    currency: z.string().regex(/^[A-Z]{3}$/),
+  })
+  .strict();
+export type FlightResult = z.infer<typeof FlightResultSchema>;
+export interface FlightResultSet {
+  results: FlightResult[];
+  sourceUrl: string;
+  observedAt: string;
+}
 export const IntentResultSchema = z
   .object({
     status: z.enum(["ready", "clarification", "unsupported"]),
-    task: FlightDraftSchema.nullable(),
+    task: z
+      .discriminatedUnion("type", [FlightDraftSchema, OpenPortalDraftSchema])
+      .nullable(),
     message: z.string().max(500),
   })
   .strict();
@@ -117,7 +179,7 @@ export interface OperationalEvent {
 export interface EventSink {
   emit(event: OperationalEvent): void;
 }
-// V1 contracts only: candidates are application-owned, not executable model output.
+// V1: candidates are application-owned, not executable model output.
 export interface Observation {
   id: string;
   capturedAt: string;
@@ -134,6 +196,7 @@ export type Decision =
       kind: "selected";
       candidateId: string;
       confidence: number;
+      /** Candidate probabilities; review/stop mass is omitted, not renormalized. */
       probabilities: Record<string, number>;
     }
   | { kind: "review" | "stop"; reason: string };
@@ -161,6 +224,14 @@ export interface AutomationDriver {
     signal: AbortSignal,
   ): Promise<{ satisfied: boolean; observation: Observation }>;
 }
+export type AutomationStepResult =
+  | {
+      kind: "advanced";
+      candidateId: string;
+      executionId: string;
+      observation: Observation;
+    }
+  | { kind: "review" | "stop"; reason: string; observation: Observation };
 export const RequestSchema = z
   .object({
     v: z.literal(1),

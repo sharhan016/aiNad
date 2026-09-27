@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@ainad/core": "*",
     "@ainad/contracts": "*",
+    "@ainad/core": "*",
     "openai": "^6.0.0",
+    "playwright": "^1.55.1",
     "zod": "^3.25.0"
   }
 }

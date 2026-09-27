@@ -4,6 +4,8 @@ import {
   type FlightSearchTask,
 } from "@ainad/contracts";
 import type { TaskHandler } from "./task";
+import { normalizeLocation } from "./locations";
+import { normalizePortal } from "./portals";
 export function localDate(context: CommandContext): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: context.timezone,
@@ -67,18 +69,18 @@ export const flightHandler: TaskHandler = {
         ok: false,
         message: `Please specify the ${missing.join(", ")}.`,
       };
-    const origin = draft.origin!,
-      destination = draft.destination!;
-    for (const location of [origin, destination]) {
-      if (location.kind === "airport") {
-        location.canonical = location.canonical.toUpperCase();
-        if (!/^[A-Z]{3}$/.test(location.canonical))
-          return {
-            ok: false,
-            message: "Please check the three-letter airport code.",
-          };
-      }
-    }
+    const origin = normalizeLocation(draft.origin!);
+    const destination = normalizeLocation(draft.destination!);
+    if (!origin)
+      return {
+        ok: false,
+        message: `Please clarify the origin airport for “${draft.origin!.spoken}”.`,
+      };
+    if (!destination)
+      return {
+        ok: false,
+        message: `Please clarify the destination airport for “${draft.destination!.spoken}”.`,
+      };
     if (origin.canonical.toLowerCase() === destination.canonical.toLowerCase())
       return {
         ok: false,
@@ -90,8 +92,15 @@ export const flightHandler: TaskHandler = {
         message:
           "The departure date is in the past. Please specify a future date.",
       };
+    const portal = draft.portal ? normalizePortal(draft.portal) : null;
+    if (draft.portal && !portal)
+      return {
+        ok: false,
+        message: "Please specify Alhind or FlyCreative.",
+      };
     const task: FlightSearchTask = {
       ...draft,
+      portal,
       origin,
       destination,
       departureDate: departureDate!,

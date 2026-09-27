@@ -231,11 +231,17 @@ export class Controller {
         "stale_task",
         "The request changed. Review the latest task first.",
       );
+    const taskType = this.state.task.type;
     this.state = {
       ...this.state,
       task: { ...this.state.task, status: "confirmed" },
     };
-    this.publish("confirmed", "Task confirmed; no search executed.");
+    this.publish(
+      "confirmed",
+      taskType === "open_portal"
+        ? "Task confirmed; portal not opened."
+        : "Task confirmed; no search executed.",
+    );
   }
   cancel() {
     this.invalidate();

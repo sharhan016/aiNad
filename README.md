@@ -30,24 +30,61 @@ Allow microphone access when macOS asks. For denied access, use System Settings 
 
 Only the Node backend reads the root `.env`. Restart after changes. It passes an allowlisted environment to the speech worker and never forwards provider keys.
 
-| Setting | Default | Purpose |
-|---|---|---|
-| `OPENAI_API_KEY` | none | Required to parse tasks; backend only |
-| `OPENAI_MODEL` | `gpt-4o-mini` | Structured Outputs-capable parser model |
-| `AINAD_STT_MODEL` | `small` | Multilingual checkpoint or local model directory; `.en` checkpoints rejected |
-| `AINAD_STT_DEVICE` | `cpu` | `cpu` or `cuda`; CUDA is optional and unvalidated |
-| `AINAD_STT_COMPUTE_TYPE` | `int8` | Checked against device support; reported `float32` fallback if supported |
-| `AINAD_STT_LANGUAGE` | `auto` | Default hint: `auto`, `en`, `ml`; UI explicit choice overrides |
-| `AINAD_STT_VAD` | `true` | Filter silence |
-| `AINAD_STT_BEAM_SIZE` | `5` | Decoding beam, 1–10 |
-| `AINAD_STT_CONDITION_ON_PREVIOUS_TEXT` | `false` | Previous-segment conditioning |
-| `AINAD_STT_HOTWORDS` | none | Optional speech vocabulary hint; not a correctness guarantee |
-| `AINAD_PYTHON` | project `.venv` | Alternate Python executable |
-| `AINAD_NODE` | `node` | Host environment override for Node executable; set before launch |
+| Setting                                | Default             | Purpose                                                                      |
+| -------------------------------------- | ------------------- | ---------------------------------------------------------------------------- |
+| `OPENAI_API_KEY`                       | none                | Required to parse tasks; backend only                                        |
+| `OPENAI_MODEL`                         | `gpt-4o-mini`       | Structured Outputs-capable parser model                                      |
+| `OPENROUTER_API_KEY`                   | none                | Required for Jev decisions; backend only                                     |
+| `AINAD_JEV_MODEL`                      | `typesafe/jev-1.13` | OpenRouter Jev model                                                         |
+| `ALHIND_PORTAL_URL`                    | configured example  | Alhind URL resolved by the portal registry                                   |
+| `FLYCREATIVE_PORTAL_URL`               | configured example  | FlyCreative URL resolved by the portal registry                              |
+| `AINAD_STT_MODEL`                      | `small`             | Multilingual checkpoint or local model directory; `.en` checkpoints rejected |
+| `AINAD_STT_DEVICE`                     | `cpu`               | `cpu` or `cuda`; CUDA is optional and unvalidated                            |
+| `AINAD_STT_COMPUTE_TYPE`               | `int8`              | Checked against device support; reported `float32` fallback if supported     |
+| `AINAD_STT_LANGUAGE`                   | `auto`              | Default hint: `auto`, `en`, `ml`; UI explicit choice overrides               |
+| `AINAD_STT_VAD`                        | `true`              | Filter silence                                                               |
+| `AINAD_STT_BEAM_SIZE`                  | `5`                 | Decoding beam, 1–10                                                          |
+| `AINAD_STT_CONDITION_ON_PREVIOUS_TEXT` | `false`             | Previous-segment conditioning                                                |
+| `AINAD_STT_HOTWORDS`                   | none                | Optional speech vocabulary hint; not a correctness guarantee                 |
+| `AINAD_PYTHON`                         | project `.venv`     | Alternate Python executable                                                  |
+| `AINAD_NODE`                           | `node`              | Host environment override for Node executable; set before launch             |
 
-English is the initial accuracy priority. Malayalam and mixed-language transcripts are preserved, not translated by STT. The intent parser normalizes domain entities while retaining spoken forms. “Dubai” remains a city; it is not silently changed to DXB. Missing origins require clarification. Airport codes are format-checked, not verified against an airport database.
+English is the initial accuracy priority. Malayalam and mixed-language transcripts are preserved, not translated by STT. The intent parser retains the spoken entity, while a deterministic registry resolves supported city/airport aliases to IATA codes: Calicut/Kozhikode/കോഴിക്കോട് → CCJ and Dubai/ദുബായ് → DXB, for example. Unknown locations require clarification. Portal names similarly resolve to `alhind` or `flycreative`; the parser never supplies a URL.
 
-No password storage, SQLite, Jev, Playwright, OCR, wake-word or TTS implementation is included. Their future boundaries remain documented and typed.
+No password storage, SQLite, OCR, wake-word or TTS implementation is included. Their future boundaries remain documented and typed.
+
+## V1 Jev and controlled browser foundation
+
+The backend includes an OpenRouter Jev adapter behind `DecisionProvider`, provider-independent selection checks, a one-step automation controller, deterministic portal/IATA registries and Playwright portal adapters. The desktop voice flow parses and reviews `open_portal` and portal-aware `flight_search` tasks, but confirmation still stops before browser execution.
+
+Add `OPENROUTER_API_KEY` to your existing root `.env` (keep `OPENAI_API_KEY` for intent parsing). Optionally set `AINAD_JEV_MODEL=typesafe/jev-1.13`. No direct TypeSafe account/key is needed. Do not overwrite your existing `.env` with the example.
+
+```sh
+npm run decision:smoke
+```
+
+This explicitly makes **one paid OpenRouter request** using a synthetic flight-search task and observation. It prints the decision with `executed: false`; no browser opens or action runs. Missing credentials, timeouts, invalid replies and provider failures produce a redacted error and nonzero exit. A review/stop response is a valid decision, not a search result.
+
+The adapter uses OpenRouter's typed Decisions API. `DecisionGate` checks confirmed task status, fresh state, candidate membership, a provisional confidence threshold and consequential-action review. Threshold calibration and real-portal evaluation are still required before production automation. Provider credentials and payloads are not logged or forwarded to the UI/speech worker.
+
+Install the pinned Chromium build once, then exercise the bounded browser loop:
+
+```sh
+npm run browser:setup
+npm run browser:smoke
+```
+
+The smoke uses a temporary browser profile and a local flight-search fixture. It makes up to four small paid Jev calls, fills origin/destination/date, submits a read-only search, verifies fresh page state and prints typed example results with provenance. It never visits a travel site, books or pays. Password, OTP and CAPTCHA controls pause the workflow without sending their values to Jev.
+
+Playwright remains an external runtime dependency beside the backend bundle because it resolves browser binaries and protocol assets at runtime. Packaging those assets for Windows is still outstanding.
+
+## Portal adapters
+
+`OpenPortalTask` supports “Open Alhind” and “Open FlyCreative”. The backend resolves the canonical portal ID through `ALHIND_PORTAL_URL` or `FLYCREATIVE_PORTAL_URL`; task/provider payloads contain no URL. The generic portal opener is available for both configured portals.
+
+The first search adapter is Alhind. It is based on the existing sibling POC's observed controls and supports the one-way form, exact airport autocomplete selection, ISO-to-portal date handling, default 1 adult / 0 children / 0 infants / Economy, search confirmation, fresh-state verification and conservative structured result extraction. Login, password and OTP pages pause without reading credential values. Booking controls are never candidates.
+
+The Alhind adapter has passed a full Chromium workflow against a portal-shaped fixture. It has not been run against the live authenticated portal in aiNad, and the desktop process does not yet own a persistent browser session. FlyCreative search automation remains the next portal adapter.
 
 ## Checks
 

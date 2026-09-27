@@ -3,7 +3,12 @@ import { realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { RequestSchema, LanguageSchema, type Request } from "@ainad/contracts";
-import { Controller, SafeError, flightHandler } from "@ainad/core";
+import {
+  Controller,
+  SafeError,
+  flightHandler,
+  openPortalHandler,
+} from "@ainad/core";
 import { OpenAIIntentParser } from "./openai";
 import { PythonSpeech } from "./speech";
 try {
@@ -32,7 +37,7 @@ const controller = new Controller(
     timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
   },
   { emit: (event) => process.stderr.write(JSON.stringify(event) + "\n") },
-  [flightHandler],
+  [flightHandler, openPortalHandler],
   (snapshot) => write({ v: 1, event: "state", snapshot }),
   !!process.env.OPENAI_API_KEY,
 );

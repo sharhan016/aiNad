@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { FlightSearchTask, Language, Snapshot } from "@ainad/contracts";
+import type {
+  FlightSearchTask,
+  Language,
+  OpenPortalTask,
+  Snapshot,
+} from "@ainad/contracts";
 import { desktop, type Bridge } from "./bridge";
 const initial: Snapshot = {
   stage: "initializing",
@@ -124,9 +129,14 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
         setError("Could not save the transcript edit. Please retry."),
       );
   }
+  const reviewedTask = !dirty ? state.task : null;
   const task =
-    !dirty && state.task?.type === "flight_search"
-      ? (state.task.payload as FlightSearchTask)
+    reviewedTask?.type === "flight_search"
+      ? (reviewedTask.payload as FlightSearchTask)
+      : null;
+  const portalTask =
+    reviewedTask?.type === "open_portal"
+      ? (reviewedTask.payload as OpenPortalTask)
       : null;
   const canRecord = bridge.available && !!state.speech && !busy && !pending;
   return (
@@ -288,22 +298,37 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
                   <span>FLIGHT SEARCH</span>
                   <span>↗</span>
                 </div>
+                <div className="flight-meta">
+                  <div>
+                    <span>PORTAL</span>
+                    <b>
+                      {task.portal?.id === "flycreative"
+                        ? "FlyCreative"
+                        : task.portal?.id === "alhind"
+                          ? "Alhind"
+                          : "Choose before running"}
+                    </b>
+                    <small>
+                      {task.portal?.spoken ?? "No portal specified"}
+                    </small>
+                  </div>
+                </div>
                 <div className="route">
                   <div>
                     <strong>{task.origin.canonical}</strong>
                     <small>
-                      {task.origin.kind === "city"
-                        ? "City · airport not selected"
-                        : "Airport code · please verify"}
+                      {task.origin.spoken === task.origin.canonical
+                        ? "Airport code · please verify"
+                        : `${task.origin.spoken} · resolved airport`}
                     </small>
                   </div>
                   <span className="route-arrow">→</span>
                   <div>
                     <strong>{task.destination.canonical}</strong>
                     <small>
-                      {task.destination.kind === "city"
-                        ? "City · airport not selected"
-                        : "Airport code · please verify"}
+                      {task.destination.spoken === task.destination.canonical
+                        ? "Airport code · please verify"
+                        : `${task.destination.spoken} · resolved airport`}
                     </small>
                   </div>
                 </div>
@@ -321,6 +346,27 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
                         : task.timePreference}
                     </b>
                     <small>{task.timezone}</small>
+                  </div>
+                </div>
+                <details className="json">
+                  <summary>Structured task</summary>
+                  <pre>{JSON.stringify(state.task, null, 2)}</pre>
+                </details>
+              </div>
+            ) : portalTask ? (
+              <div className="task-card">
+                <div className="task-label">
+                  <span>OPEN PORTAL</span>
+                  <span>↗</span>
+                </div>
+                <div className="route">
+                  <div>
+                    <strong>
+                      {portalTask.portal.id === "flycreative"
+                        ? "FlyCreative"
+                        : "Alhind"}
+                    </strong>
+                    <small>{portalTask.portal.spoken} · configured URL</small>
                   </div>
                 </div>
                 <details className="json">
@@ -350,7 +396,9 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
             aria-live="polite"
           >
             <span>{state.stage === "confirmed" ? "✓" : "·"}</span>
-            {bridge.available ? state.message : "Launch the desktop app to try the voice pipeline."}
+            {bridge.available
+              ? state.message
+              : "Launch the desktop app to try the voice pipeline."}
           </div>
           {error && (
             <div className="error" role="alert">
