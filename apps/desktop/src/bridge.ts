@@ -12,6 +12,7 @@ export interface Bridge {
   parse(): Promise<Snapshot>;
   confirm(revision: number): Promise<Snapshot>;
   resumeAutomation(): Promise<Snapshot>;
+  setAvatarVisible(visible: boolean): Promise<void>;
   subscribe(
     state: (snapshot: Snapshot) => void,
     error: (message: string) => void,
@@ -29,6 +30,7 @@ export const desktop: Bridge = {
   parse: () => invoke("parse_task"),
   confirm: (revision) => invoke("confirm_task", { revision }),
   resumeAutomation: () => invoke("resume_automation"),
+  setAvatarVisible: (visible) => invoke("set_avatar_visible", { visible }),
   async subscribe(state, error, pushToTalk) {
     const listeners: UnlistenFn[] = [];
     try {

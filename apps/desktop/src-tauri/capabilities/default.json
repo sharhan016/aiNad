@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
   "description": "Only local UI events; no shell, filesystem or HTTP plugins.",
-  "windows": ["main"],
+  "windows": ["main", "avatar"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

@@ -57,6 +57,7 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
   const [language, setLanguage] = useState<Language>("auto");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [avatarVisible, setAvatarVisible] = useState(true);
   const held = useRef(false),
     startOperation = useRef<Promise<void> | null>(null),
     stateRef = useRef(state),
@@ -160,8 +161,23 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
           ai<span>Nad</span>
           <i />
         </div>
-        <div className={`state state-${state.stage}`}>
-          <i /> {status[state.stage]}
+        <div className="header-actions">
+          <button
+            className="avatar-toggle"
+            aria-pressed={avatarVisible}
+            onClick={() => {
+              const visible = !avatarVisible;
+              void run(async () => {
+                await bridge.setAvatarVisible(visible);
+                setAvatarVisible(visible);
+              });
+            }}
+          >
+            {avatarVisible ? "Hide avatar" : "Show avatar"}
+          </button>
+          <div className={`state state-${state.stage}`}>
+            <i /> {status[state.stage]}
+          </div>
         </div>
       </header>
       <section className="presence" aria-live="polite">

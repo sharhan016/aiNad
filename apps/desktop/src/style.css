@@ -68,6 +68,21 @@ header {
   color: var(--muted);
   font-size: 12px;
 }
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.avatar-toggle {
+  border: 0;
+  padding: 4px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 10px;
+}
+.avatar-toggle:hover {
+  color: #d4ddd6;
+}
 .state i {
   width: 7px;
   height: 7px;

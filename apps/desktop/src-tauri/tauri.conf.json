@@ -10,13 +10,30 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
+        "label": "main",
         "title": "aiNad",
         "width": 1120,
         "height": 780,
         "minWidth": 720,
         "minHeight": 620
+      },
+      {
+        "label": "avatar",
+        "title": "aiNad Avatar",
+        "url": "index.html?view=avatar",
+        "width": 320,
+        "height": 500,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "noRedirectionBitmap": true,
+        "focus": false
       }
     ],
     "security": {

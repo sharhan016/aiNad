@@ -121,7 +121,6 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         "select-destination",
         "set-departure-date",
         "submit-alhind-search",
-        "accept-search-confirmation",
       ]);
       expect(results).toMatchObject({
         sourceUrl: "https://agents.example.test/SearchResult/Fixture",

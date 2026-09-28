@@ -1,0 +1,72 @@
+html:has(body.avatar-window),
+body.avatar-window,
+body.avatar-window #root {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+.avatar {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+
+.avatar canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  background: transparent;
+}
+
+.avatar-status {
+  position: absolute;
+  right: 18px;
+  bottom: 15px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #ffffff20;
+  border-radius: 999px;
+  padding: 6px 9px;
+  color: #f5f8f5;
+  background: #121713b8;
+  font:
+    600 9px/1 "Segoe UI",
+    sans-serif;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  box-shadow: 0 6px 20px #0005;
+}
+
+.avatar-status i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8eb89a;
+  box-shadow: 0 0 10px currentColor;
+}
+
+.avatar[data-state="listening"] .avatar-status i {
+  background: #ef8e70;
+}
+.avatar[data-state="processing"] .avatar-status i {
+  background: #e0bd70;
+}
+.avatar[data-state="acting"] .avatar-status i {
+  background: #86b5dd;
+}
+.avatar[data-state="waiting-for-confirmation"] .avatar-status i {
+  background: #e1a867;
+}
+.avatar[data-state="completed"] .avatar-status i {
+  background: #7aca91;
+}
+.avatar[data-state="error"] .avatar-status i {
+  background: #dc725e;
+}

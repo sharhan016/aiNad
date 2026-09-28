@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio;
+mod avatar;
 mod backend;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod hotkey;
@@ -212,6 +213,7 @@ fn main() {
                 recording_starting: AtomicBool::new(false),
                 audio_dir,
             });
+            avatar::configure(app).map_err(std::io::Error::other)?;
             #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             if let Err(message) = hotkey::register(app) {
                 let handle = app.handle().clone();
@@ -231,7 +233,8 @@ fn main() {
             edit_transcript,
             parse_task,
             confirm_task,
-            resume_automation
+            resume_automation,
+            avatar::set_avatar_visible
         ])
         .build(tauri::generate_context!())
         .expect("Could not start aiNad");

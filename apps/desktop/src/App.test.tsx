@@ -68,6 +68,7 @@ function createBridge(snapshot = base) {
     parse: vi.fn(),
     confirm: vi.fn(),
     resumeAutomation: vi.fn(),
+    setAvatarVisible: vi.fn(),
     subscribe: vi.fn().mockImplementation(async (_state, _error, hotkey) => {
       pushToTalk = hotkey;
       return () => {};
