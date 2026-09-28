@@ -30,7 +30,13 @@ export function AvatarApp() {
   }, []);
 
   return (
-    <main className="avatar" data-state={state} aria-label={`aiNad ${state}`}>
+    <main
+      className="avatar"
+      data-state={state}
+      aria-label={`aiNad ${state}. Double-click to restore.`}
+      title="Double-click to restore aiNad"
+      onDoubleClick={() => void desktop.restoreFullMode()}
+    >
       <AvatarScene state={state} />
       <div className="avatar-status" aria-hidden="true">
         <i />

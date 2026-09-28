@@ -15,6 +15,7 @@ body.avatar-window #root {
   overflow: hidden;
   background: transparent;
   user-select: none;
+  cursor: pointer;
 }
 
 .avatar canvas {

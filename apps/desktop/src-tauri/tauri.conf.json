@@ -24,8 +24,8 @@
         "label": "avatar",
         "title": "aiNad Avatar",
         "url": "index.html?view=avatar",
-        "width": 320,
-        "height": 500,
+        "height": 360,
+        "width": 240,
         "resizable": false,
         "decorations": false,
         "transparent": true,
@@ -33,7 +33,8 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "noRedirectionBitmap": true,
-        "focus": false
+        "focus": false,
+        "visible": false
       }
     ],
     "security": {

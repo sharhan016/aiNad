@@ -73,14 +73,14 @@ header {
   align-items: center;
   gap: 16px;
 }
-.avatar-toggle {
+.companion-toggle {
   border: 0;
   padding: 4px;
   color: var(--muted);
   background: transparent;
   font-size: 10px;
 }
-.avatar-toggle:hover {
+.companion-toggle:hover {
   color: #d4ddd6;
 }
 .state i {

@@ -214,6 +214,7 @@ fn main() {
                 audio_dir,
             });
             avatar::configure(app).map_err(std::io::Error::other)?;
+            avatar::watch_main(app.handle().clone());
             #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             if let Err(message) = hotkey::register(app) {
                 let handle = app.handle().clone();
@@ -234,18 +235,28 @@ fn main() {
             parse_task,
             confirm_task,
             resume_automation,
-            avatar::set_avatar_visible
+            avatar::enter_companion_mode,
+            avatar::restore_full_mode
         ])
         .build(tauri::generate_context!())
         .expect("Could not start aiNad");
-    app.run(|handle, event| {
-        if let tauri::RunEvent::Exit = event {
+    app.run(|handle, event| match event {
+        tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => {
+            if matches!(
+                event,
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true)
+            ) {
+                avatar::sync_with_main(handle);
+            }
+        }
+        tauri::RunEvent::Exit => {
             let host = handle.state::<Host>();
             if let Some(recording) = host.recording.lock().unwrap().take() {
                 let _ = recording.stop.send(false);
             }
             tauri::async_runtime::block_on(host.backend.close());
         }
+        _ => {}
     });
 }
 
