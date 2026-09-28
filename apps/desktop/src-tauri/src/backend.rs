@@ -22,11 +22,17 @@ pub struct Backend {
     sequence: AtomicU64,
 }
 impl Backend {
-    pub async fn start(app: AppHandle, root: &Path, audio: &Path) -> Result<Arc<Self>, String> {
+    pub async fn start(
+        app: AppHandle,
+        root: &Path,
+        audio: &Path,
+        browser_profile: &Path,
+    ) -> Result<Arc<Self>, String> {
         let mut child = Command::new(std::env::var("AINAD_NODE").unwrap_or_else(|_| "node".into()))
             .arg(root.join("apps/backend/dist/main.mjs"))
             .current_dir(root)
             .env("AINAD_AUDIO_ROOT", audio)
+            .env("AINAD_BROWSER_PROFILE_DIR", browser_profile)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -83,7 +89,10 @@ impl Backend {
         // Drain diagnostics without forwarding arbitrary provider/process output to the UI.
         tauri::async_runtime::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(_)) = lines.next_line().await {}
+            while let Ok(Some(line)) = lines.next_line().await {
+                #[cfg(debug_assertions)]
+                eprintln!("[ainad-backend] {line}");
+            }
         });
         Ok(backend)
     }

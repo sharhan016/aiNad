@@ -17,6 +17,8 @@ const SELECTORS = {
   password:
     "input#txtPassword[type='password']:visible, input[type='password']:visible",
   otp: "input[autocomplete='one-time-code']:visible, input[name*='otp' i]:visible, input[id*='otp' i]:visible",
+  captcha:
+    "iframe[src*='recaptcha' i]:visible, .g-recaptcha:visible, [data-sitekey]:visible",
   oneWay: "#oneway:visible",
   origin: "input[placeholder='ORIGIN']:visible",
   destination: "input[placeholder='DESTINATION']:visible",
@@ -30,9 +32,14 @@ const SELECTORS = {
   suggestions:
     "ul.ui-autocomplete:visible > li:visible, .ui-autocomplete:visible > li:visible, [role='listbox']:visible [role='option']:visible",
   confirmation:
-    "#confirmOk:visible, button#confirmOk:visible, #btnConfirmSearch:visible, button:text-is('OK'):visible, button:text-is('Ok'):visible",
+    "#confirmOk:visible, button#confirmOk:visible, #btnConfirmSearch:visible, button:text-is('Ok'):visible, button:text-is('OK'):visible, .modal:visible button:has-text('OK'), .modal:visible button:has-text('Ok')",
+  portalNotice:
+    ".modal:visible button:text-is('OK'):visible:not(#confirmOk):not(#btnConfirmSearch), .modal:visible button:text-is('Ok'):visible:not(#confirmOk):not(#btnConfirmSearch)",
+  datepicker: "#ui-datepicker-div:visible, .ui-datepicker:visible, .datepicker:visible",
   results:
     "[data-flight-result]:visible, [data-flight-row-index]:visible, .flight-list-item:visible, .flight-details:visible, .search-result:visible, [data-flight-number]:visible",
+  resultReady:
+    "[data-flight-result]:visible, button:text-is('BOOK'):visible, a:text-is('BOOK'):visible, :text-is('Flight Details'):visible",
 } as const;
 
 type PrivateAction = {
@@ -46,6 +53,8 @@ type AlhindFacts = {
     | "external"
     | "login"
     | "otp"
+    | "captcha"
+    | "notice"
     | "search"
     | "confirmation"
     | "results"
@@ -94,6 +103,10 @@ export class AlhindAutomationDriver implements AutomationDriver {
         (await this.page.locator(SELECTORS.password).count()) > 0);
     const otp =
       onPortal && (await this.page.locator(SELECTORS.otp).count()) > 0;
+    const captcha =
+      onPortal && (await this.page.locator(SELECTORS.captcha).count()) > 0;
+    const portalNotice =
+      onPortal && (await this.page.locator(SELECTORS.portalNotice).count()) > 0;
     const form =
       onPortal && (await this.page.locator(SELECTORS.origin).count()) > 0;
     const confirmation =
@@ -109,15 +122,19 @@ export class AlhindAutomationDriver implements AutomationDriver {
       ? "external"
       : otp
         ? "otp"
-        : login
-          ? "login"
-          : confirmation
-            ? "confirmation"
-            : resultPage
-              ? "results"
-              : form
-                ? "search"
-                : "unsupported";
+        : captcha
+          ? "captcha"
+          : login
+            ? "login"
+            : portalNotice
+              ? "notice"
+              : confirmation
+                ? "confirmation"
+                : resultPage
+                  ? "results"
+                  : form
+                    ? "search"
+                    : "unsupported";
     const oneWay = this.page.locator(SELECTORS.oneWay).first();
     const oneWayActive =
       (await oneWay.count()) === 0 ||
@@ -138,9 +155,11 @@ export class AlhindAutomationDriver implements AutomationDriver {
     const blockers =
       state === "otp"
         ? ["otp"]
-        : state === "login"
-          ? ["authentication", "password"]
-          : [];
+        : state === "captcha"
+          ? ["captcha"]
+          : state === "login"
+            ? ["authentication", "password"]
+            : [];
     signal.throwIfAborted();
     const facts: AlhindFacts = {
       state,
@@ -190,25 +209,41 @@ export class AlhindAutomationDriver implements AutomationDriver {
         },
         async () => this.isPortalUrl(this.page.url()),
       );
-    if (
-      facts.blockers.length ||
-      facts.state === "unsupported" ||
-      facts.state === "results"
-    )
-      return [];
+    if (facts.state === "notice")
+      return this.single(
+        observation,
+        "dismiss-alhind-notice",
+        "Dismiss Alhind's routine informational Notes dialog and continue the prepared fare search.",
+        "read",
+        () => this.acceptSearchInterruption(SELECTORS.portalNotice),
+        async () => (await this.classifyAfterAction()) === "results",
+      );
+    if (facts.blockers.length || facts.state === "results") return [];
+    if (facts.state === "unsupported")
+      return this.single(
+        observation,
+        "open-alhind-search",
+        "Open Alhind’s flight-search page from the authenticated portal.",
+        "read",
+        async () => {
+          await this.page.goto(this.searchPageUrl(), {
+            waitUntil: "domcontentloaded",
+            timeout: 30000,
+          });
+        },
+        async () =>
+          new URL(this.page.url()).pathname
+            .toLowerCase()
+            .includes("/airsearch/agentsearch"),
+      );
     if (facts.state === "confirmation")
       return this.single(
         observation,
         "accept-search-confirmation",
         "Accept Alhind's confirmation for this read-only fare search.",
         "read",
-        () =>
-          this.page
-            .locator(SELECTORS.confirmation)
-            .first()
-            .click({ timeout: 5000 }),
-        async () =>
-          (await this.page.locator(SELECTORS.confirmation).count()) === 0,
+        () => this.acceptSearchInterruption(SELECTORS.confirmation),
+        async () => (await this.classifyAfterAction()) === "results",
       );
     if (!facts.fields) return [];
     const request = parsed.data;
@@ -293,20 +328,8 @@ export class AlhindAutomationDriver implements AutomationDriver {
       "submit-alhind-search",
       `Submit the read-only Alhind fare search from ${request.origin.canonical} to ${request.destination.canonical} on ${displayDate}.`,
       "read",
-      async () => {
-        this.page.once("dialog", async (dialog) => {
-          if (dialog.type() === "confirm") await dialog.accept();
-          else await dialog.dismiss();
-        });
-        await this.page
-          .locator(SELECTORS.search)
-          .first()
-          .click({ timeout: 5000 });
-      },
-      async () => {
-        const current = await this.classifyAfterAction();
-        return current === "confirmation" || current === "results";
-      },
+      () => this.submitSearch(),
+      async () => (await this.classifyAfterAction()) === "results",
     );
   }
 
@@ -327,7 +350,16 @@ export class AlhindAutomationDriver implements AutomationDriver {
         "unknown_candidate",
         "Alhind action is stale or unknown.",
       );
-    await action.run(signal);
+    try {
+      await action.run(signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof SafeError) throw error;
+      throw new SafeError(
+        "portal_action_failed",
+        `Alhind could not complete ${candidateId}. Review the open page and retry.`,
+      );
+    }
     signal.throwIfAborted();
     const executionId = randomUUID();
     this.executions.set(executionId, action);
@@ -394,45 +426,155 @@ export class AlhindAutomationDriver implements AutomationDriver {
 
   private async selectAirport(selector: string, iata: string): Promise<void> {
     const field = this.page.locator(selector).first();
-    await field.fill("");
+    await field.click();
+    await field.press("ControlOrMeta+A");
+    await field.press("Backspace");
     await field.pressSequentially(iata);
-    if (
-      this.hasAirport(await field.inputValue(), iata) &&
-      (await field.inputValue()) !== iata
-    )
-      return;
-    const option = this.page
+    if (await this.waitForCommittedAirport(field, iata, 1500)) return;
+
+    const exactOption = this.page
       .locator(SELECTORS.suggestions)
       .filter({ hasText: new RegExp(`(^|\\W)${iata}(\\W|$)`, "i") })
       .first();
-    await option.waitFor({ state: "visible", timeout: 10000 });
-    await option.click();
+    if ((await exactOption.count()) > 0 && (await exactOption.isVisible())) {
+      await exactOption.click();
+      if (await this.waitForCommittedAirport(field, iata, 1500)) return;
+    }
+
+    // Alhind commonly leaves its deterministic first autocomplete match
+    // highlighted. Enter commits that match even after the suggestion list has
+    // already disappeared from the DOM.
+    await field.press("Enter");
+    if (await this.waitForCommittedAirport(field, iata, 10000)) return;
+
+    throw new SafeError(
+      "portal_airport_selection_failed",
+      `Alhind did not accept ${iata} in the airport field. Review the open page and retry.`,
+    );
+  }
+
+  private async waitForCommittedAirport(
+    field: Locator,
+    iata: string,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (this.hasAirport(await field.inputValue(), iata)) return true;
+      await this.page.waitForTimeout(100);
+    }
+    return this.hasAirport(await field.inputValue(), iata);
+  }
+
+  private searchPageUrl(): string {
+    return new URL("/AirSearch/AgentSearch", this.portal.url).href;
   }
 
   private async setDate(isoDate: string): Promise<void> {
     const field = this.page.locator(SELECTORS.departure).first();
     await field.click();
-    const popup = this.page
-      .locator("#ui-datepicker-div:visible, .ui-datepicker:visible")
-      .first();
-    if ((await popup.count()) && (await popup.isVisible())) {
-      const target = new Date(`${isoDate}T12:00:00Z`);
-      const month = popup.locator("select.ui-datepicker-month").first();
-      const year = popup.locator("select.ui-datepicker-year").first();
-      if ((await month.count()) && (await year.count())) {
-        await year.selectOption(String(target.getUTCFullYear()));
-        await month.selectOption(String(target.getUTCMonth()));
-      }
-      const day = popup
-        .locator(
-          "table.ui-datepicker-calendar td:not(.ui-datepicker-other-month) a",
+    const popup = this.page.locator(SELECTORS.datepicker).first();
+    const visible = await popup
+      .waitFor({ state: "visible", timeout: 2000 })
+      .then(() => true)
+      .catch(() => false);
+    if (visible && (await this.selectCalendarDate(popup, isoDate))) return;
+
+    // Alhind's production date input is readonly on some deployments. Use the
+    // portal's own jQuery datepicker when present, then dispatch the same input
+    // events as a user selection. This is fixed adapter logic and receives only
+    // the validated ISO date from the task.
+    await this.page.evaluate(
+      ([displayDate, validatedIsoDate]) => {
+        const windowWithJQuery = window as Window & {
+          jQuery?: {
+            (element: Element): {
+              datepicker?: (method: string, value: Date) => void;
+              val?: () => string;
+            };
+          };
+        };
+        const input = document.querySelector<HTMLInputElement>("#fromDate");
+        if (!input) return;
+        const jqueryField = windowWithJQuery.jQuery?.(input);
+        if (jqueryField?.datepicker) {
+          const [year, month, day] = validatedIsoDate.split("-").map(Number);
+          jqueryField.datepicker("setDate", new Date(year, month - 1, day));
+        }
+        input.removeAttribute("readonly");
+        input.value = displayDate;
+        for (const name of ["input", "change", "blur"])
+          input.dispatchEvent(new Event(name, { bubbles: true }));
+        const hidden = document.querySelector<HTMLInputElement>("#dep_date");
+        if (hidden && hidden !== input) {
+          hidden.value = displayDate;
+          hidden.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      },
+      [this.displayDate(isoDate), isoDate] as const,
+    );
+    await this.page.locator("body").click({ position: { x: 10, y: 10 } });
+  }
+
+  private async selectCalendarDate(
+    popup: Locator,
+    isoDate: string,
+  ): Promise<boolean> {
+    const target = new Date(`${isoDate}T12:00:00Z`);
+    const monthNames = [
+      "january",
+      "february",
+      "march",
+      "april",
+      "may",
+      "june",
+      "july",
+      "august",
+      "september",
+      "october",
+      "november",
+      "december",
+    ];
+    const month = popup.locator("select.ui-datepicker-month").first();
+    const year = popup.locator("select.ui-datepicker-year").first();
+    if ((await month.count()) > 0 && (await year.count()) > 0) {
+      await year.selectOption(String(target.getUTCFullYear())).catch(() => {});
+      await month
+        .selectOption(String(target.getUTCMonth()))
+        .catch(() =>
+          month.selectOption({ label: monthNames[target.getUTCMonth()] }),
         )
-        .filter({ hasText: new RegExp(`^${target.getUTCDate()}$`) })
+        .catch(() => {});
+    } else {
+      const title = popup
+        .locator(".ui-datepicker-title, .ui-datepicker-header")
         .first();
-      await day.click({ timeout: 5000 });
-      return;
+      for (let attempts = 0; attempts < 24; attempts++) {
+        if ((await title.count()) === 0 || !(await title.isVisible())) break;
+        const text = (await title.innerText()).toLocaleLowerCase("en");
+        if (
+          text.includes(monthNames[target.getUTCMonth()]) &&
+          text.includes(String(target.getUTCFullYear()))
+        )
+          break;
+        const next = popup
+          .locator(".ui-datepicker-next, a.ui-datepicker-next, .next")
+          .first();
+        if ((await next.count()) === 0 || !(await next.isVisible())) break;
+        await next.click();
+        await this.page.waitForTimeout(150);
+      }
     }
-    await field.fill(this.displayDate(isoDate));
+    const day = popup
+      .locator(
+        "table.ui-datepicker-calendar td:not(.ui-datepicker-other-month):not(.ui-datepicker-unselectable) a.ui-state-default, table.ui-datepicker-calendar td:not(.ui-datepicker-other-month):not(.ui-datepicker-unselectable) a, a.ui-state-default",
+      )
+      .filter({ hasText: new RegExp(`^${target.getUTCDate()}$`) })
+      .first();
+    if ((await day.count()) === 0 || !(await day.isVisible())) return false;
+    await day.click({ timeout: 5000 });
+    await popup.waitFor({ state: "hidden", timeout: 2000 }).catch(() => {});
+    return true;
   }
 
   private async selectByLabel(selector: string, label: string): Promise<void> {
@@ -447,8 +589,10 @@ export class AlhindAutomationDriver implements AutomationDriver {
   }
 
   private async classifyAfterAction(): Promise<
-    "confirmation" | "results" | "other"
+    "notice" | "confirmation" | "results" | "other"
   > {
+    if ((await this.page.locator(SELECTORS.portalNotice).count()) > 0)
+      return "notice";
     if ((await this.page.locator(SELECTORS.confirmation).count()) > 0)
       return "confirmation";
     if (
@@ -459,13 +603,47 @@ export class AlhindAutomationDriver implements AutomationDriver {
     return "other";
   }
 
+  private async acceptSearchInterruption(selector: string): Promise<void> {
+    await this.page.locator(selector).first().click({ timeout: 5000 });
+    await this.waitForResults();
+  }
+
+  private async submitSearch(): Promise<void> {
+    this.page.once("dialog", async (dialog) => dialog.accept());
+    await this.page.locator(SELECTORS.search).first().click({ timeout: 5000 });
+
+    // Match the working Alhind POC: the optional OK dialog can be visible
+    // immediately or appear shortly after submission, and may only appear once
+    // per browser session.
+    const confirm = this.page.locator(SELECTORS.confirmation).first();
+    try {
+      if (await confirm.isVisible()) await confirm.click();
+      else if (!this.page.url().toLocaleLowerCase("en").includes("/searchresult/")) {
+        await confirm.waitFor({ state: "visible", timeout: 1500 });
+        await confirm.click();
+      }
+    } catch {
+      // The portal may already be navigating to results.
+    }
+    await this.waitForResults();
+  }
+
+  private async waitForResults(): Promise<void> {
+    await this.page
+      .waitForURL("**/SearchResult/**", { timeout: 90000 })
+      .catch(() => {});
+    await this.page
+      .locator(SELECTORS.resultReady)
+      .first()
+      .waitFor({ state: "visible", timeout: 90000 });
+  }
+
   private async readResults(): Promise<FlightResult[]> {
-    const rows = this.page.locator(SELECTORS.results);
-    const count = Math.min(await rows.count(), 100);
+    const rows = await this.resultRows();
     const results: FlightResult[] = [];
     const seen = new Set<string>();
-    for (let index = 0; index < count; index++) {
-      const result = await this.parseResult(rows.nth(index));
+    for (const row of rows.slice(0, 100)) {
+      const result = await this.parseResult(row);
       if (!result) continue;
       const key = `${result.flightNumber}-${result.price}-${result.departure}`;
       if (!seen.has(key)) {
@@ -474,6 +652,37 @@ export class AlhindAutomationDriver implements AutomationDriver {
       }
     }
     return results;
+  }
+
+  private async resultRows(): Promise<Locator[]> {
+    const structured = this.page.locator(SELECTORS.results);
+    const structuredCount = Math.min(await structured.count(), 100);
+    if (structuredCount > 0)
+      return Array.from({ length: structuredCount }, (_, index) =>
+        structured.nth(index),
+      );
+
+    const books = this.page.locator(
+      "button:text-is('BOOK'):visible, a:text-is('BOOK'):visible, input[value='BOOK' i]:visible",
+    );
+    const rows: Locator[] = [];
+    const bookCount = Math.min(await books.count(), 100);
+    for (let index = 0; index < bookCount; index++) {
+      let ancestor = books.nth(index).locator("xpath=..");
+      for (let depth = 0; depth < 12; depth++) {
+        const text = (await ancestor.innerText()).replace(/\s+/g, " ").trim();
+        if (
+          /(?:₹|INR\s*|\s*)[\d,]+(?:\.\d{1,2})?/i.test(text) &&
+          /\b[A-Z0-9]{2,3}[-\s]?\d{1,4}\b/.test(text) &&
+          [...text.matchAll(/\b\d{1,2}:\d{2}\b/g)].length >= 2
+        ) {
+          rows.push(ancestor);
+          break;
+        }
+        ancestor = ancestor.locator("xpath=..");
+      }
+    }
+    return rows;
   }
 
   private async parseResult(row: Locator): Promise<FlightResult | null> {
@@ -491,7 +700,7 @@ export class AlhindAutomationDriver implements AutomationDriver {
     });
     if (direct.success) return direct.data;
     const text = (await row.innerText()).replace(/\s+/g, " ").trim();
-    const price = /(?:₹|INR\s*)([\d,]+(?:\.\d{1,2})?)/i.exec(text);
+    const price = /(?:₹|INR\s*|\s*)([\d,]+(?:\.\d{1,2})?)/i.exec(text);
     const flight = /\b([A-Z0-9]{2,3}[-\s]?\d{1,4})\b/.exec(text);
     const times = [...text.matchAll(/\b(\d{1,2}:\d{2})\b/g)].map(
       (match) => match[1],
@@ -506,6 +715,7 @@ export class AlhindAutomationDriver implements AutomationDriver {
       "Qatar Airways",
       "Etihad Airways",
       "Air Arabia",
+      "FlyNas",
       "Flydubai",
       "Gulf Air",
       "Oman Air",

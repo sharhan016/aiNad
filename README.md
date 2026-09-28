@@ -1,6 +1,6 @@
 # aiNad
 
-A personal, voice-first assistant. **V0 is a reviewable voice-to-task foundation:** microphone → local speech recognition → OpenAI intent parsing → review → confirmation. It does not search, book, pay, or operate other applications.
+A personal, voice-first assistant. Hold the global push-to-talk shortcut, speak, and release: aiNad transcribes, understands and automatically executes supported low-risk work. The current V1 foundation can open configured portals and run a search-only Alhind flight workflow through an aiNad-owned Playwright browser. It never books, pays or enters credentials.
 
 The full V0 → V1 → V2 master roadmap and preserved research are in [ARCHITECTURE.md](ARCHITECTURE.md). Windows 11 is the primary deployment target at V1; this implementation is being validated on macOS. Windows support is not yet claimed.
 
@@ -20,7 +20,9 @@ On first start, faster-whisper downloads its multilingual `small` checkpoint int
 
 The app can record/transcribe without an API key, but parsing displays an explicit configuration error. There is no fake parser or fallback that invents a successful task.
 
-Click **Record a request**, speak, then **Stop recording**. Capture automatically stops at 30 seconds. Review the transcript, correct it if necessary, choose **Understand request**, then **Confirm task**. Confirmation displays “Task confirmed; no search executed.”
+Install Playwright's pinned Chromium once with `npm run browser:setup`. Hold **Control + Space**, speak, then release. The shortcut is global while aiNad is running and does not require Input Monitoring permission. The on-screen microphone supports the same hold/release interaction. Capture automatically stops at 30 seconds. Supported portal opens and flight searches execute without confirmation; missing or ambiguous details return a clarification. Booking, payment and other consequential actions require separate action-specific confirmation.
+
+aiNad keeps a dedicated browser profile in the operating system application-data directory. If Alhind asks for a password, OTP or CAPTCHA, complete it in that visible browser. aiNad watches only the allowlisted page state and automatically continues from a fresh observation after authentication. Routine Alhind Notes and search-confirmation interruptions are handled automatically. The profile preserves persistent portal cookies, but Alhind currently issues a login session that expires when its browser closes, so reopening may require login again. aiNad never stores or enters the password.
 
 Allow microphone access when macOS asks. For denied access, use System Settings → Privacy & Security → Microphone and enable the application/terminal hosting your development run, then restart it. Never grant screen recording/accessibility permissions for V0: it does not need them.
 
@@ -55,7 +57,7 @@ No password storage, SQLite, OCR, wake-word or TTS implementation is included. T
 
 ## V1 Jev and controlled browser foundation
 
-The backend includes an OpenRouter Jev adapter behind `DecisionProvider`, provider-independent selection checks, a one-step automation controller, deterministic portal/IATA registries and Playwright portal adapters. The desktop voice flow parses and reviews `open_portal` and portal-aware `flight_search` tasks, but confirmation still stops before browser execution.
+The backend includes an OpenRouter Jev adapter behind `DecisionProvider`, provider-independent selection checks, a one-step automation controller, deterministic portal/IATA registries and Playwright portal adapters. Known portal opens and complete flight-search phrases use a deterministic intent path; ambiguous requests fall back to OpenAI. A sole low-risk, application-owned browser candidate executes deterministically, while Jev remains available for genuine bounded choices. Task/configuration and adapter availability are validated before Chromium launches.
 
 Add `OPENROUTER_API_KEY` to your existing root `.env` (keep `OPENAI_API_KEY` for intent parsing). Optionally set `AINAD_JEV_MODEL=typesafe/jev-1.13`. No direct TypeSafe account/key is needed. Do not overwrite your existing `.env` with the example.
 
@@ -84,7 +86,7 @@ Playwright remains an external runtime dependency beside the backend bundle beca
 
 The first search adapter is Alhind. It is based on the existing sibling POC's observed controls and supports the one-way form, exact airport autocomplete selection, ISO-to-portal date handling, default 1 adult / 0 children / 0 infants / Economy, search confirmation, fresh-state verification and conservative structured result extraction. Login, password and OTP pages pause without reading credential values. Booking controls are never candidates.
 
-The Alhind adapter has passed a full Chromium workflow against a portal-shaped fixture. It has not been run against the live authenticated portal in aiNad, and the desktop process does not yet own a persistent browser session. FlyCreative search automation remains the next portal adapter.
+The Alhind adapter and desktop runner have passed controlled workflow tests. The desktop owns one visible persistent browser session, pauses for password/OTP/CAPTCHA, continues automatically after authentication, handles the portal's routine search interruption and displays extracted fares. A deterministic Alhind route derived from the configured portal origin opens the known `/AirSearch/AgentSearch` page after authentication when needed. A live authenticated run reached the Alhind results page with the requested route and date; no booking action was taken. FlyCreative search automation remains the next portal adapter.
 
 ## Checks
 
@@ -103,6 +105,6 @@ See [docs/VALIDATION.md](docs/VALIDATION.md) for actual measured checks and rema
 
 Audio is written to a private per-run temporary directory under the OS application cache, removed after transcription/cancellation/failure, and the session directory is removed at normal exit. Abandoned session directories older than 24 hours are cleaned at startup. Transcripts and tasks remain in memory; the transcript is sent to OpenAI with `store: false`. That API option is not a claim of zero provider-side retention. Operational diagnostics exclude content and credentials.
 
-Cancel invalidates the task revision, aborts the parser request or terminates the active speech worker, and ignores late results. The speech model reloads on the next recording if cancellation terminated inference. Python exits when its parent's pipe closes, including while inference runs. App exit closes the backend and owned speech worker.
+Cancel invalidates the task revision, aborts parser/browser work or terminates the active speech worker, and ignores late results. Cancelling a task leaves the dedicated browser profile intact but stops aiNad from acting on the page. The speech model reloads on the next recording if cancellation terminated inference. Python exits when its parent's pipe closes, including while inference runs. App exit closes the owned browser, backend and speech worker.
 
 A standalone installer is deliberately deferred. Current native builds refer to this development checkout for the Node bundle/Python environment. V1 must replace that development resolver with bundled per-platform resources and validate on a clean Windows 11 machine.

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type {
   Clock,
   EventSink,
+  FlightResultSet,
   IntentParser,
   Language,
   Snapshot,
@@ -42,6 +43,13 @@ export class Controller {
       speech: null,
       timings: {},
       parserConfigured,
+      automation: {
+        status: "idle",
+        taskId: null,
+        portalId: null,
+        actions: [],
+        resultSet: null,
+      },
     };
   }
   private publish(stage: Stage, message: string) {
@@ -57,6 +65,13 @@ export class Controller {
       ...this.state,
       revision: this.state.revision + 1,
       task: null,
+      automation: {
+        status: "idle",
+        taskId: null,
+        portalId: null,
+        actions: [],
+        resultSet: null,
+      },
     };
     return this.epoch;
   }
@@ -108,7 +123,7 @@ export class Controller {
       language,
       timings: {},
     };
-    this.publish("recording", "Listening. Click stop when you’re finished.");
+    this.publish("recording", "Listening… release the hotkey when you’re finished.");
   }
   async transcribe(path: string) {
     if (this.state.stage !== "recording")
@@ -203,20 +218,29 @@ export class Controller {
         this.publish("clarification", check.message);
         return;
       }
-      this.state = {
-        ...this.state,
-        task: {
-          id: randomUUID(),
-          revision: this.state.revision,
-          type: handler.type,
-          status: "review",
-          payload: check.payload,
-        },
+      const task = {
+        id: randomUUID(),
+        revision: this.state.revision,
+        type: handler.type,
+        status:
+          handler.authorization(check.payload) === "automatic"
+            ? ("confirmed" as const)
+            : ("review" as const),
+        payload: check.payload,
       };
-      this.publish(
-        "awaiting_confirmation",
-        "Check the details before confirming.",
-      );
+      this.state = { ...this.state, task };
+      if (task.status === "confirmed") {
+        this.state = {
+          ...this.state,
+          automation: this.automationFor(task),
+        };
+        this.publish("confirmed", "Request understood. Starting now…");
+      } else {
+        this.publish(
+          "awaiting_confirmation",
+          "This action needs your confirmation.",
+        );
+      }
     } catch (e) {
       this.failed(e, epoch);
     }
@@ -231,16 +255,98 @@ export class Controller {
         "stale_task",
         "The request changed. Review the latest task first.",
       );
-    const taskType = this.state.task.type;
     this.state = {
       ...this.state,
       task: { ...this.state.task, status: "confirmed" },
+      automation: this.automationFor(this.state.task),
+    };
+    this.publish("confirmed", "Task confirmed. Starting the browser…");
+    return structuredClone(this.state.task!);
+  }
+  private automationFor(task: NonNullable<Snapshot["task"]>) {
+    return {
+      status: "idle" as const,
+      taskId: task.id,
+      portalId:
+        (task.payload as { portal?: { id?: "alhind" | "flycreative" } }).portal
+          ?.id ?? null,
+      actions: [],
+      resultSet: null,
+    };
+  }
+  automationRunning(taskId: string, actions: string[] = []) {
+    if (!this.isCurrentAutomation(taskId)) return false;
+    this.state = {
+      ...this.state,
+      automation: { ...this.state.automation, status: "running", actions },
     };
     this.publish(
-      "confirmed",
-      taskType === "open_portal"
-        ? "Task confirmed; portal not opened."
-        : "Task confirmed; no search executed.",
+      this.state.task!.type === "open_portal" ? "opening_portal" : "searching",
+      this.state.task!.type === "open_portal"
+        ? "Opening the configured portal…"
+        : "Searching with the understood details…",
+    );
+    return true;
+  }
+  automationWaiting(taskId: string, message: string, actions: string[]) {
+    if (!this.isCurrentAutomation(taskId)) return false;
+    this.state = {
+      ...this.state,
+      automation: {
+        ...this.state.automation,
+        status: "waiting_for_user",
+        actions,
+      },
+    };
+    this.publish("waiting_for_user", message);
+    return true;
+  }
+  automationCompleted(
+    taskId: string,
+    actions: string[],
+    resultSet: FlightResultSet | null,
+  ) {
+    if (!this.isCurrentAutomation(taskId)) return false;
+    this.state = {
+      ...this.state,
+      automation: {
+        ...this.state.automation,
+        status: "completed",
+        actions,
+        resultSet,
+      },
+    };
+    this.publish(
+      resultSet ? "results" : "confirmed",
+      resultSet
+        ? `Found ${resultSet.results.length} flight result${resultSet.results.length === 1 ? "" : "s"}.`
+        : "Portal opened. No search was executed.",
+    );
+    return true;
+  }
+  automationFailed(taskId: string, message: string, actions: string[]) {
+    if (!this.isCurrentAutomation(taskId)) return false;
+    this.state = {
+      ...this.state,
+      automation: {
+        ...this.state.automation,
+        status: "failed",
+        actions,
+      },
+    };
+    this.events.emit({
+      name: "failure",
+      code: "automation_failed",
+      revision: this.state.revision,
+    });
+    this.publish("error", message);
+    return true;
+  }
+  private isCurrentAutomation(taskId: string) {
+    return (
+      this.state.task?.id === taskId &&
+      this.state.task.status === "confirmed" &&
+      this.state.automation.taskId === taskId
     );
   }
   cancel() {

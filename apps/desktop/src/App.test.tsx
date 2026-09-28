@@ -1,40 +1,41 @@
 // @vitest-environment jsdom
 import React from "react";
 import {
+  cleanup,
+  fireEvent,
   render,
   screen,
-  fireEvent,
   waitFor,
-  cleanup,
 } from "@testing-library/react";
-import { afterEach, it, expect, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import type { Snapshot } from "@ainad/contracts";
 import { App } from "./App";
 import type { Bridge } from "./bridge";
-import type { Snapshot } from "@ainad/contracts";
+
 const base: Snapshot = {
-  stage: "awaiting_confirmation",
+  stage: "confirmed",
   revision: 4,
-  transcript: "Search CCJ to AUH tomorrow",
-  originalTranscript: "Search CCJ to AUH tomorrow",
+  transcript: "Search Calicut to Dubai tomorrow on Alhind",
+  originalTranscript: "Search Calicut to Dubai tomorrow on Alhind",
   language: "auto",
   context: { capturedAt: "2026-09-27T12:00:00Z", timezone: "Asia/Kolkata" },
   task: {
     id: "task",
     revision: 4,
     type: "flight_search",
-    status: "review",
+    status: "confirmed",
     payload: {
       type: "flight_search",
-      portal: null,
-      origin: { canonical: "CCJ", kind: "airport", spoken: "CCJ" },
-      destination: { canonical: "AUH", kind: "airport", spoken: "AUH" },
+      portal: { id: "alhind", spoken: "Alhind" },
+      origin: { canonical: "CCJ", kind: "airport", spoken: "Calicut" },
+      destination: { canonical: "DXB", kind: "airport", spoken: "Dubai" },
       departureDate: "2026-09-28",
       dateExpression: "tomorrow",
       timePreference: "any",
       timezone: "Asia/Kolkata",
     },
   },
-  message: "Check the details before confirming.",
+  message: "Request understood. Starting now…",
   speech: {
     model: "small",
     device: "cpu",
@@ -45,79 +46,111 @@ const base: Snapshot = {
   },
   timings: {},
   parserConfigured: true,
+  automation: {
+    status: "idle",
+    taskId: "task",
+    portalId: "alhind",
+    actions: [],
+    resultSet: null,
+  },
 };
-function bridge(): Bridge {
-  return {
+
+function createBridge(snapshot = base) {
+  let pushToTalk: ((state: "pressed" | "released") => void) | undefined;
+  const value: Bridge = {
     available: true,
-    initialize: vi.fn().mockResolvedValue(base),
-    snapshot: vi.fn().mockResolvedValue(base),
+    initialize: vi.fn().mockResolvedValue(snapshot),
+    snapshot: vi.fn().mockResolvedValue(snapshot),
     start: vi.fn(),
     stop: vi.fn(),
     cancel: vi.fn(),
-    edit: vi.fn().mockResolvedValue(base),
+    edit: vi.fn(),
     parse: vi.fn(),
     confirm: vi.fn(),
-    subscribe: vi.fn().mockResolvedValue(() => {}),
+    resumeAutomation: vi.fn(),
+    subscribe: vi.fn().mockImplementation(async (_state, _error, hotkey) => {
+      pushToTalk = hotkey;
+      return () => {};
+    }),
+  };
+  return {
+    value,
+    hotkey: (state: "pressed" | "released") => pushToTalk?.(state),
   };
 }
+
 afterEach(cleanup);
-it("renders canonical route and explicit no-execution boundary", async () => {
-  render(<App bridge={bridge()} />);
-  await screen.findByText("CCJ");
-  expect(screen.getByText(/confirmation does not run a search/)).toBeTruthy();
-});
-it("editing immediately disables confirmation and invalidates backend task", async () => {
-  const b = bridge();
-  render(<App bridge={b} />);
-  await screen.findByText("CCJ");
-  fireEvent.change(screen.getByLabelText("YOUR WORDS"), {
-    target: { value: "Dubai ലേക്ക് tomorrow flights നോക്ക്" },
-  });
+
+it("shows one focused assistant surface without review/demo controls", async () => {
+  render(<App bridge={createBridge().value} />);
+  expect(await screen.findByText(/CCJ/)).toBeTruthy();
   expect(
-    (screen.getByRole("button", { name: "Confirm task" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
-  await waitFor(() =>
-    expect(b.edit).toHaveBeenCalledWith("Dubai ലേക്ക് tomorrow flights നോക്ക്"),
-  );
-  expect(screen.queryByText("CCJ")).toBeNull();
-});
-it("confirms the displayed revision", async () => {
-  const b = bridge();
-  render(<App bridge={b} />);
-  await screen.findByText("CCJ");
-  fireEvent.click(screen.getByRole("button", { name: "Confirm task" }));
-  await waitFor(() => expect(b.confirm).toHaveBeenCalledWith(4));
-});
-it("browser preview never pretends recording is available", () => {
-  const b = bridge();
-  b.available = false;
-  render(<App bridge={b} />);
+    screen.getByText("Search Calicut to Dubai tomorrow on Alhind"),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Try saying/i)).toBeNull();
   expect(
-    (
-      screen.getByRole("button", {
-        name: "Record a request",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(b.initialize).not.toHaveBeenCalled();
+    screen.queryByRole("button", { name: /Understand request/i }),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /Confirm task/i })).toBeNull();
 });
 
-it("reviews an open-portal task by canonical portal name", async () => {
-  const b = bridge();
-  const open = structuredClone(base);
-  open.task = {
-    id: "open",
-    revision: 4,
-    type: "open_portal",
-    status: "review",
-    payload: {
-      type: "open_portal",
-      portal: { id: "flycreative", spoken: "Fly Creative" },
-    },
+it("starts on hotkey press and stops on release", async () => {
+  const bridge = createBridge({
+    ...base,
+    stage: "idle",
+    task: null,
+    originalTranscript: "",
+    transcript: "",
+  });
+  render(<App bridge={bridge.value} />);
+  await screen.findByRole("button", { name: "Hold to talk" });
+  bridge.hotkey("pressed");
+  await waitFor(() => expect(bridge.value.start).toHaveBeenCalledWith("auto"));
+  bridge.hotkey("released");
+  await waitFor(() => expect(bridge.value.stop).toHaveBeenCalled());
+});
+
+it("keeps confirmation only for consequential tasks", async () => {
+  const review = structuredClone(base);
+  review.stage = "awaiting_confirmation";
+  review.task!.status = "review";
+  review.message = "Sending this message needs confirmation.";
+  const bridge = createBridge(review);
+  render(<App bridge={bridge.value} />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Confirm action" }),
+  );
+  await waitFor(() => expect(bridge.value.confirm).toHaveBeenCalledWith(4));
+});
+
+it("shows extracted results", async () => {
+  const results = structuredClone(base);
+  results.stage = "results";
+  results.automation.resultSet = {
+    sourceUrl: "https://agents.example.test/SearchResult/1",
+    observedAt: "2026-09-27T12:01:00Z",
+    results: [
+      {
+        airline: "FlyNas",
+        flightNumber: "XY-328",
+        departure: "09:10",
+        arrival: "16:10",
+        price: 28424,
+        currency: "INR",
+      },
+    ],
   };
-  b.snapshot = vi.fn().mockResolvedValue(open);
-  render(<App bridge={b} />);
-  expect(await screen.findByText("FlyCreative")).toBeTruthy();
-  expect(screen.getByText(/Fly Creative · configured URL/)).toBeTruthy();
+  render(<App bridge={createBridge(results).value} />);
+  expect(await screen.findByText("FlyNas")).toBeTruthy();
+  expect(screen.getByText("INR 28,424")).toBeTruthy();
+});
+
+it("does not expose Resume as a normal workflow control", async () => {
+  const waiting = structuredClone(base);
+  waiting.stage = "waiting_for_user";
+  render(<App bridge={createBridge(waiting).value} />);
+  expect(
+    (await screen.findAllByText("Waiting for you")).length,
+  ).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: /Resume/i })).toBeNull();
 });

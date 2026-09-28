@@ -154,6 +154,156 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       expect(await driver.candidates(task, observation)).toEqual([]);
     });
 
+    it("commits an airport through Alhind's highlighted suggestion behavior", async () => {
+      await page.setContent(`
+        <div id="oneway" class="active">One Way</div>
+        <input placeholder="ORIGIN">
+        <input placeholder="DESTINATION" value="AUH - Zayed International Airport">
+        <input id="fromDate" value="01/10/2026">
+        <select id="AdultId"><option value="1" selected>1</option></select>
+        <select id="ChildId"><option value="0" selected>0</option></select>
+        <select id="Infant"><option value="0" selected>0</option></select>
+        <select id="airline_class"><option value="Y" selected>Economy</option></select>
+        <button id="btnCheckMe">Search</button>
+        <script>
+          const origin = document.querySelector('[placeholder=ORIGIN]');
+          origin.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && origin.value === 'CCJ') {
+              event.preventDefault();
+              origin.value = 'CCJ - Calicut International Airport';
+            }
+          });
+        </script>
+      `);
+      const driver = new AlhindAutomationDriver(page, portal);
+      const provider: DecisionProvider = {
+        select: async (_task, _observation, candidates) => ({
+          kind: "selected",
+          candidateId: candidates[0].id,
+          confidence: 1,
+          probabilities: { [candidates[0].id]: 1 },
+        }),
+      };
+      const controller = new AutomationStepController(
+        new DecisionGate(provider, {
+          now: () => new Date(),
+          timezone: () => payload.timezone,
+        }),
+        driver,
+      );
+
+      await expect(
+        controller.run(task, new AbortController().signal),
+      ).resolves.toMatchObject({
+        kind: "advanced",
+        candidateId: "select-origin",
+      });
+    });
+
+    it("selects a departure date from Alhind's readonly calendar", async () => {
+      await page.setContent(`
+        <div id="oneway" class="active">One Way</div>
+        <input placeholder="ORIGIN" value="CCJ - Calicut International Airport">
+        <input placeholder="DESTINATION" value="AUH - Zayed International Airport">
+        <input id="fromDate" readonly>
+        <div id="ui-datepicker-div" style="display:none">
+          <div class="ui-datepicker-title">October 2026</div>
+          <table class="ui-datepicker-calendar"><tbody><tr><td><a class="ui-state-default">1</a></td></tr></tbody></table>
+        </div>
+        <select id="AdultId"><option value="1" selected>1</option></select>
+        <select id="ChildId"><option value="0" selected>0</option></select>
+        <select id="Infant"><option value="0" selected>0</option></select>
+        <select id="airline_class"><option value="Y" selected>Economy</option></select>
+        <button id="btnCheckMe">Search</button>
+        <script>
+          const field = document.querySelector('#fromDate');
+          const calendar = document.querySelector('#ui-datepicker-div');
+          field.addEventListener('click', () => { calendar.style.display = 'block'; });
+          calendar.querySelector('a').addEventListener('click', () => {
+            field.value = '01/10/2026';
+            calendar.style.display = 'none';
+          });
+        </script>
+      `);
+      const driver = new AlhindAutomationDriver(page, portal);
+      const observation = await driver.observe(new AbortController().signal);
+      const [candidate] = await driver.candidates(task, observation);
+      expect(candidate.id).toBe("set-departure-date");
+
+      const execution = await driver.execute(
+        candidate.id,
+        observation.id,
+        new AbortController().signal,
+      );
+      await expect(
+        driver.verify(execution.executionId, new AbortController().signal),
+      ).resolves.toMatchObject({ satisfied: true });
+    });
+
+    it("pauses for a CAPTCHA without exposing page input", async () => {
+      await page.goto(portal.url.href);
+      await page.setContent(
+        '<div class="g-recaptcha" data-sitekey="public-site-key" style="width:100px;height:100px">Complete CAPTCHA</div>',
+      );
+      const driver = new AlhindAutomationDriver(page, portal);
+      const observation = await driver.observe(new AbortController().signal);
+      expect(observation.facts).toMatchObject({
+        state: "captcha",
+        blockers: ["captcha"],
+      });
+      expect(await driver.candidates(task, observation)).toEqual([]);
+    });
+
+    it("dismisses an informational portal notice without treating it as search confirmation", async () => {
+      await page.setContent(
+        `${searchPage}
+        <div class="modal"><h2>Notes</h2><button>OK</button></div>
+        <script>
+          document.querySelector('.modal button').addEventListener('click', () => {
+            document.querySelector('.modal').remove();
+            history.pushState({}, '', '/AirSearch/SearchResult/notice');
+            document.body.insertAdjacentHTML('beforeend', '<div><div>FlyNas XY-328 09:10 16:10  28424.00 <a>BOOK</a><span>Flight Details</span></div></div>');
+          });
+        </script>`,
+      );
+      const driver = new AlhindAutomationDriver(page, portal);
+      const observation = await driver.observe(new AbortController().signal);
+      expect(observation.facts).toMatchObject({
+        state: "notice",
+        blockers: [],
+      });
+      const candidates = await driver.candidates(task, observation);
+      expect(candidates).toMatchObject([
+        { id: "dismiss-alhind-notice", consequence: "read" },
+      ]);
+      const execution = await driver.execute(
+        "dismiss-alhind-notice",
+        observation.id,
+        new AbortController().signal,
+      );
+      await expect(
+        driver.verify(execution.executionId, new AbortController().signal),
+      ).resolves.toMatchObject({
+        satisfied: true,
+        observation: {
+          facts: {
+            state: "results",
+            blockers: [],
+            results: [
+              {
+                airline: "FlyNas",
+                flightNumber: "XY-328",
+                departure: "09:10",
+                arrival: "16:10",
+                price: 28424,
+                currency: "INR",
+              },
+            ],
+          },
+        },
+      });
+    });
+
     it("refuses a FlyCreative task at the Alhind adapter", async () => {
       const driver = new AlhindAutomationDriver(page, portal);
       const observation = await driver.observe(new AbortController().signal);

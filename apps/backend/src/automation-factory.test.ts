@@ -77,6 +77,31 @@ it("keeps FlyCreative search behind its future adapter", () => {
   ).toThrow("not implemented yet");
 });
 
+it("rejects a missing portal before a browser page is required", () => {
+  expect(() =>
+    createAutomationDriver(
+      page,
+      {
+        id: "search",
+        revision: 1,
+        type: "flight_search",
+        status: "confirmed",
+        payload: {
+          type: "flight_search",
+          portal: null,
+          origin: { kind: "airport", canonical: "CCJ", spoken: "CCJ" },
+          destination: { kind: "airport", canonical: "AUH", spoken: "AUH" },
+          dateExpression: "tomorrow",
+          departureDate: "2026-10-01",
+          timePreference: "any",
+          timezone: "Asia/Kolkata",
+        },
+      },
+      environment,
+    ),
+  ).toThrow("Choose Alhind or FlyCreative");
+});
+
 it("rejects a portal ID that disagrees with the preserved wording", () => {
   expect(() =>
     createAutomationDriver(

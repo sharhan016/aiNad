@@ -1,0 +1,131 @@
+import type {
+  CommandContext,
+  IntentParser,
+  IntentResult,
+  PortalReference,
+} from "@ainad/contracts";
+import { AIRPORTS, PORTALS } from "@ainad/core";
+
+type Match = { index: number; spoken: string; canonical: string };
+
+function normalized(value: string) {
+  return value.normalize("NFKC").toLocaleLowerCase("en");
+}
+
+function phraseIndex(text: string, phrase: string): number {
+  const source = normalized(text);
+  const wanted = normalized(phrase);
+  if (/^[a-z]{3}$/i.test(wanted)) {
+    const match = new RegExp(`(^|[^a-z])${wanted}([^a-z]|$)`, "i").exec(source);
+    return match ? match.index + match[1].length : -1;
+  }
+  return source.indexOf(wanted);
+}
+
+function portalIn(text: string): PortalReference | null {
+  for (const portal of PORTALS) {
+    const choices = [portal.name, portal.id, ...portal.aliases].sort(
+      (a, b) => b.length - a.length,
+    );
+    for (const alias of choices) {
+      const index = phraseIndex(text, alias);
+      if (index >= 0)
+        return {
+          id: portal.id,
+          spoken: text.slice(index, index + alias.length),
+        };
+    }
+  }
+  return null;
+}
+
+function airportsIn(text: string): Match[] {
+  const found: Match[] = [];
+  for (const airport of AIRPORTS) {
+    const choices = [
+      airport.name,
+      airport.city,
+      ...airport.aliases,
+      airport.iata,
+    ].sort((a, b) => b.length - a.length);
+    const alias = choices.find((choice) => phraseIndex(text, choice) >= 0);
+    if (!alias) continue;
+    const index = phraseIndex(text, alias);
+    found.push({
+      index,
+      spoken: text.slice(index, index + alias.length),
+      canonical: airport.iata,
+    });
+  }
+  return found.sort((a, b) => a.index - b.index);
+}
+
+export function parseKnownIntent(text: string): IntentResult | null {
+  const portal = portalIn(text);
+  const lower = normalized(text);
+  if (portal && /^(?:open|launch)\b/.test(lower.trim())) {
+    return {
+      status: "ready",
+      task: { type: "open_portal", portal },
+      message: "",
+    };
+  }
+
+  const airports = airportsIn(text);
+  const unique = airports.filter(
+    (airport, index) =>
+      airports.findIndex((item) => item.canonical === airport.canonical) ===
+      index,
+  );
+  const date =
+    /\b(?:tomorrow|today)\b/i.exec(text)?.[0] ??
+    /(നാളെ|ഇന്ന്)/u.exec(text)?.[0] ??
+    /\b\d{4}-\d{2}-\d{2}\b/.exec(text)?.[0] ??
+    null;
+  const flightLike =
+    /\b(?:search|find|check|flight|flights)\b/i.test(text) ||
+    /(നോക്ക്|തിരയ)/u.test(text);
+  if (!flightLike || !portal || unique.length < 2 || !date) return null;
+
+  const timePreference = /\bmorning\b/i.test(text)
+    ? "morning"
+    : /\bafternoon\b/i.test(text)
+      ? "afternoon"
+      : /\bevening\b/i.test(text)
+        ? "evening"
+        : /\bnight\b/i.test(text)
+          ? "night"
+          : "any";
+  return {
+    status: "ready",
+    task: {
+      type: "flight_search",
+      portal,
+      origin: {
+        kind: "airport",
+        canonical: unique[0].canonical,
+        spoken: unique[0].spoken,
+      },
+      destination: {
+        kind: "airport",
+        canonical: unique[1].canonical,
+        spoken: unique[1].spoken,
+      },
+      dateExpression: date,
+      departureDate: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+      timePreference,
+    },
+    message: "",
+  };
+}
+
+export class KnownFirstIntentParser implements IntentParser {
+  constructor(private readonly fallback: IntentParser) {}
+
+  parse(text: string, context: CommandContext, signal: AbortSignal) {
+    signal.throwIfAborted();
+    return Promise.resolve(
+      parseKnownIntent(text) ?? this.fallback.parse(text, context, signal),
+    );
+  }
+}

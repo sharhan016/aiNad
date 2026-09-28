@@ -57,7 +57,7 @@ function setup(verified = true) {
 }
 
 it("executes and verifies an application-owned selected candidate", async () => {
-  const { controller, driver } = setup();
+  const { controller, driver, decisions } = setup();
   await expect(
     controller.run(task, new AbortController().signal),
   ).resolves.toMatchObject({
@@ -71,6 +71,7 @@ it("executes and verifies an application-owned selected candidate", async () => 
     expect.any(AbortSignal),
   );
   expect(driver.verify).toHaveBeenCalledWith("e1", expect.any(AbortSignal));
+  expect(decisions.select).not.toHaveBeenCalled();
 });
 
 it("does not execute review, stop, missing or unverified actions", async () => {
@@ -85,6 +86,20 @@ it("does not execute review, stop, missing or unverified actions", async () => {
     } as const,
   ]) {
     const setupResult = setup();
+    vi.mocked(setupResult.driver.candidates).mockResolvedValue([
+      {
+        id: "fill-origin",
+        observationId: "o1",
+        description: "Fill CCJ",
+        consequence: "reversible",
+      },
+      {
+        id: "stop",
+        observationId: "o1",
+        description: "Stop",
+        consequence: "read",
+      },
+    ]);
     vi.mocked(setupResult.decisions.select).mockResolvedValue(decision);
     expect(
       (await setupResult.controller.run(task, new AbortController().signal))

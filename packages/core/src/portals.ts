@@ -92,6 +92,7 @@ export class PortalRegistry {
 
 export const openPortalHandler: TaskHandler = {
   type: "open_portal",
+  authorization: () => "automatic",
   validate(payload: unknown, _context: CommandContext) {
     const parsed = OpenPortalDraftSchema.safeParse(payload);
     if (!parsed.success || !parsed.data.portal)

@@ -1,7 +1,7 @@
 [
   {
     "transcript": "Search CCJ to AUH tomorrow morning",
-    "status": "ready",
+    "status": "clarification",
     "task": {
       "type": "flight_search",
       "portal": null,
@@ -14,7 +14,7 @@
   },
   {
     "transcript": "നാളെ കോഴിക്കോട് to Dubai flights check ചെയ്യ്",
-    "status": "ready",
+    "status": "clarification",
     "task": {
       "type": "flight_search",
       "portal": null,
@@ -52,7 +52,7 @@
   },
   {
     "transcript": "കോഴിക്കോടുനിന്ന് ദുബായിലേക്ക് നാളെ വിമാനങ്ങൾ നോക്കൂ",
-    "status": "ready",
+    "status": "clarification",
     "task": {
       "type": "flight_search",
       "portal": null,

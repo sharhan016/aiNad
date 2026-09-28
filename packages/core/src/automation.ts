@@ -33,12 +33,23 @@ export class AutomationStepController {
         observation,
       };
     }
-    const decision = await this.decisions.select(
-      task,
-      observation,
-      candidates,
-      signal,
-    );
+    const soleCandidate = candidates.length === 1 ? candidates[0] : null;
+    if (soleCandidate?.consequence === "requires_confirmation") {
+      return {
+        kind: "review",
+        reason:
+          "This browser action requires separate confirmation or manual handoff.",
+        observation,
+      };
+    }
+    const decision = soleCandidate
+      ? {
+          kind: "selected" as const,
+          candidateId: soleCandidate.id,
+          confidence: 1,
+          probabilities: { [soleCandidate.id]: 1 },
+        }
+      : await this.decisions.select(task, observation, candidates, signal);
     if (decision.kind !== "selected") return { ...decision, observation };
     const candidate = candidates.find(
       (item) => item.id === decision.candidateId,

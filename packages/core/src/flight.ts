@@ -45,6 +45,7 @@ export function resolveDate(
 }
 export const flightHandler: TaskHandler = {
   type: "flight_search",
+  authorization: () => "automatic",
   validate(payload, context) {
     const parsed = FlightDraftSchema.safeParse(payload);
     if (!parsed.success)
@@ -55,6 +56,7 @@ export const flightHandler: TaskHandler = {
       };
     const draft = parsed.data;
     const missing = [
+      !draft.portal && "portal (Alhind or FlyCreative)",
       !draft.origin && "origin",
       !draft.destination && "destination",
     ].filter(Boolean);
@@ -92,8 +94,8 @@ export const flightHandler: TaskHandler = {
         message:
           "The departure date is in the past. Please specify a future date.",
       };
-    const portal = draft.portal ? normalizePortal(draft.portal) : null;
-    if (draft.portal && !portal)
+    const portal = normalizePortal(draft.portal!);
+    if (!portal)
       return {
         ok: false,
         message: "Please specify Alhind or FlyCreative.",

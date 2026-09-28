@@ -89,6 +89,13 @@ export interface FlightResultSet {
   sourceUrl: string;
   observedAt: string;
 }
+export interface AutomationState {
+  status: "idle" | "running" | "waiting_for_user" | "completed" | "failed";
+  taskId: string | null;
+  portalId: PortalId | null;
+  actions: string[];
+  resultSet: FlightResultSet | null;
+}
 export const IntentResultSchema = z
   .object({
     status: z.enum(["ready", "clarification", "unsupported"]),
@@ -134,6 +141,10 @@ export type Stage =
   | "clarification"
   | "awaiting_confirmation"
   | "confirmed"
+  | "opening_portal"
+  | "searching"
+  | "waiting_for_user"
+  | "results"
   | "cancelled"
   | "error";
 export interface Snapshot {
@@ -148,6 +159,7 @@ export interface Snapshot {
   speech: SpeechInfo | null;
   timings: { transcriptionMs?: number; parsingMs?: number };
   parserConfigured: boolean;
+  automation: AutomationState;
 }
 export interface SpeechToText {
   initialize(signal: AbortSignal): Promise<SpeechInfo>;
@@ -244,6 +256,7 @@ export const RequestSchema = z
       "edit",
       "parse",
       "confirm",
+      "resume_automation",
       "cancel",
       "capture_error",
       "shutdown",

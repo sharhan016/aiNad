@@ -10,7 +10,10 @@ import {
   openPortalHandler,
 } from "@ainad/core";
 import { OpenAIIntentParser } from "./openai";
+import { KnownFirstIntentParser } from "./deterministic-intent";
 import { PythonSpeech } from "./speech";
+import { BrowserSession } from "./browser-session";
+import { BrowserTaskRunner } from "./browser-runner";
 try {
   process.loadEnvFile(path.join(process.cwd(), ".env"));
 } catch {
@@ -31,7 +34,12 @@ const speech = new PythonSpeech(
 );
 const controller = new Controller(
   speech,
-  new OpenAIIntentParser(process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL),
+  new KnownFirstIntentParser(
+    new OpenAIIntentParser(
+      process.env.OPENAI_API_KEY,
+      process.env.OPENAI_MODEL,
+    ),
+  ),
   {
     now: () => new Date(),
     timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -41,6 +49,52 @@ const controller = new Controller(
   (snapshot) => write({ v: 1, event: "state", snapshot }),
   !!process.env.OPENAI_API_KEY,
 );
+const browser = new BrowserTaskRunner(
+  new BrowserSession(process.env.AINAD_BROWSER_PROFILE_DIR),
+);
+function automationDiagnostic(
+  status: "running" | "waiting" | "completed" | "failed",
+  taskType: string,
+  actions: string[],
+) {
+  process.stderr.write(
+    JSON.stringify({
+      name: "automation",
+      status,
+      taskType,
+      actionCount: actions.length,
+      lastAction: actions.at(-1) ?? null,
+    }) + "\n",
+  );
+}
+function startAutomationIfReady() {
+  const task = controller.state.task;
+  if (
+    !task ||
+    task.status !== "confirmed" ||
+    controller.state.automation.taskId !== task.id ||
+    controller.state.automation.status !== "idle"
+  )
+    return;
+  browser.start(task, {
+    running: (actions) => {
+      automationDiagnostic("running", task.type, actions);
+      controller.automationRunning(task.id, actions);
+    },
+    waiting: (message, actions) => {
+      automationDiagnostic("waiting", task.type, actions);
+      controller.automationWaiting(task.id, message, actions);
+    },
+    completed: (actions, resultSet) => {
+      automationDiagnostic("completed", task.type, actions);
+      controller.automationCompleted(task.id, actions, resultSet);
+    },
+    failed: (message, actions) => {
+      automationDiagnostic("failed", task.type, actions);
+      controller.automationFailed(task.id, message, actions);
+    },
+  });
+}
 let closing = false;
 async function ownedAudio(candidate: string): Promise<string> {
   const root = process.env.AINAD_AUDIO_ROOT;
@@ -59,36 +113,49 @@ async function handle(request: Request) {
   try {
     switch (request.method) {
       case "initialize":
+        browser.cancel();
         await controller.initialize();
         break;
       case "snapshot":
         break;
       case "begin":
+        browser.cancel();
         controller.begin(LanguageSchema.parse(request.params.language));
         break;
       case "transcribe":
         audio = await ownedAudio(z.string().parse(request.params.audioPath));
         await controller.transcribe(audio);
+        startAutomationIfReady();
         break;
       case "edit":
+        browser.cancel();
         controller.edit(z.string().max(20000).parse(request.params.text));
         break;
       case "parse":
+        browser.cancel();
         await controller.parse();
+        startAutomationIfReady();
         break;
       case "confirm":
         controller.confirm(
           z.number().int().nonnegative().parse(request.params.revision),
         );
+        startAutomationIfReady();
+        break;
+      case "resume_automation":
+        browser.resume();
         break;
       case "cancel":
+        browser.cancel();
         controller.cancel();
         break;
       case "capture_error":
+        browser.cancel();
         controller.captureError(z.string().parse(request.params.code));
         break;
       case "shutdown":
         closing = true;
+        await browser.close();
         await controller.close();
         break;
     }
@@ -130,6 +197,7 @@ lines.on("line", (line) => {
 async function shutdown() {
   if (closing) return;
   closing = true;
+  await browser.close();
   await controller.close();
   process.exit(0);
 }

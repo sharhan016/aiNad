@@ -40,8 +40,8 @@ The benchmark reports cold model load, per-recording warm inference, p50/p95 and
 ## V1 decision foundation — 2026-09-27
 
 - `npm run build` passed (type checking, Node bundles, frontend production build).
-- `npm test`: 105 passed across 13 files, including the existing V0 suites, Jev/policy tests, deterministic portal/IATA registries, task normalization, automation controllers and real headless Chromium adapter tests.
-- Python worker tests: 7 passed. Native Rust tests: 1 passed.
+- `npm test`: 121 passed across 16 files. Coverage includes automatic low-risk authorization, consequential-action confirmation, global hotkey event handling in the UI, deterministic English and mixed-language known intents, OpenAI fallback, deterministic sole-candidate execution, Jev multi-candidate policy, persistent browser ownership, the readonly Alhind calendar and real headless Chromium adapter tests.
+- Python worker tests: 7 passed. Native Rust tests: 2 passed.
 - Jev tests use injected HTTP responses matching the documented Decisions API. They cover wire labels, Unicode preservation, choice/review/stop, invalid distributions, unknown choices, HTTP/network error redaction, missing credentials, timeout, cancellation, stale candidates, low confidence, changed task revisions and consequential-action review.
 - Speech-worker environment tests now explicitly exclude `OPENROUTER_API_KEY`.
 - The user configured OpenRouter and `npm run decision:smoke` returned `fill-origin` at 0.93 confidence with `executed: false`, confirming the live Decisions API response shape.
@@ -50,4 +50,5 @@ The benchmark reports cold model load, per-recording warm inference, p50/p95 and
 - Driver tests cover allowlisted observations, private action execution, stale observation rejection, fresh verification, typed result extraction and password/OTP/CAPTCHA pauses without sensitive values.
 - Portal tests verify that Alhind/FlyCreative aliases resolve only through their existing environment variables, reject unsafe URLs and never place URLs in tasks.
 - The Alhind fixture test selects CCJ/AUH from autocomplete, commits the date, submits and accepts the read-only search confirmation, then extracts a typed result. Login tests prove username/password values are excluded from observations. The adapter refuses FlyCreative tasks.
-- No live authenticated Alhind search, FlyCreative search automation, desktop browser lifecycle or Windows validation was performed. Desktop confirmation never invokes the decision layer or launches Chromium.
+- Global push-to-talk is registered in the Rust host as Control+Space without requiring Input Monitoring permission. Press/release events drive the existing capture lifecycle even when the window is unfocused. Unit/UI tests verify press/release behavior, the minimal surface, automatic low-risk execution, consequential confirmation and result rendering. Rust passes the OS application-data profile path to Node; the UI never receives it.
+- A live authenticated Alhind run filled the requested route and date and reached a populated results page after its Notes/search interruption. No booking or payment action exists. Structured in-app extraction uses the observed BOOK-card shape and is covered by the browser fixture; a clean rerun will validate the complete UI result handoff. FlyCreative search automation, packaged Playwright runtime and Windows validation have not been performed.

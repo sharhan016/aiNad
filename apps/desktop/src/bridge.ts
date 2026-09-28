@@ -11,9 +11,11 @@ export interface Bridge {
   edit(text: string): Promise<Snapshot>;
   parse(): Promise<Snapshot>;
   confirm(revision: number): Promise<Snapshot>;
+  resumeAutomation(): Promise<Snapshot>;
   subscribe(
     state: (snapshot: Snapshot) => void,
     error: (message: string) => void,
+    pushToTalk?: (state: "pressed" | "released") => void,
   ): Promise<() => void>;
 }
 export const desktop: Bridge = {
@@ -26,7 +28,8 @@ export const desktop: Bridge = {
   edit: (text) => invoke("edit_transcript", { text }),
   parse: () => invoke("parse_task"),
   confirm: (revision) => invoke("confirm_task", { revision }),
-  async subscribe(state, error) {
+  resumeAutomation: () => invoke("resume_automation"),
+  async subscribe(state, error, pushToTalk) {
     const listeners: UnlistenFn[] = [];
     try {
       listeners.push(
@@ -35,6 +38,12 @@ export const desktop: Bridge = {
       listeners.push(
         await listen<string>("ainad-host-error", (e) => error(e.payload)),
       );
+      if (pushToTalk)
+        listeners.push(
+          await listen<"pressed" | "released">("ainad-push-to-talk", (e) =>
+            pushToTalk(e.payload),
+          ),
+        );
       return () => listeners.forEach((unlisten) => unlisten());
     } catch (e) {
       listeners.forEach((unlisten) => unlisten());

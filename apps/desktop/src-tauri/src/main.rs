@@ -1,16 +1,38 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio;
 mod backend;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+mod hotkey;
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 use tauri::{Emitter, Manager, State};
 struct Host {
     backend: Arc<backend::Backend>,
     recording: Mutex<Option<audio::Recording>>,
+    recording_starting: AtomicBool,
     audio_dir: tempfile::TempDir,
+}
+
+#[derive(Debug)]
+struct RecordingStartGuard<'a>(&'a AtomicBool);
+
+impl Drop for RecordingStartGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn claim_recording_start(starting: &AtomicBool) -> Result<RecordingStartGuard<'_>, String> {
+    starting
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map(|_| RecordingStartGuard(starting))
+        .map_err(|_| "Already recording".to_string())
 }
 #[tauri::command]
 async fn initialize(host: State<'_, Host>) -> Result<Value, String> {
@@ -29,6 +51,9 @@ async fn start_recording(
     if !["auto", "en", "ml"].contains(&language.as_str()) {
         return Err("Invalid language".into());
     }
+    // Starting the backend session and native input stream spans an await. Claim startup
+    // before checking the recording slot so duplicate shortcut/listener events stay idempotent.
+    let _starting = claim_recording_start(&host.recording_starting)?;
     if host
         .recording
         .lock()
@@ -137,6 +162,10 @@ async fn confirm_task(host: State<'_, Host>, revision: u64) -> Result<Value, Str
         .call("confirm", json!({"revision":revision}))
         .await
 }
+#[tauri::command]
+async fn resume_automation(host: State<'_, Host>) -> Result<Value, String> {
+    host.backend.call("resume_automation", json!({})).await
+}
 fn cleanup_stale(root: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
@@ -156,11 +185,16 @@ fn cleanup_stale(root: &std::path::Path) {
     }
 }
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    let builder = builder.plugin(hotkey::plugin());
+    let app = builder
         .setup(|app| {
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
             let audio_root = app.path().app_cache_dir()?.join("audio");
+            let browser_profile = app.path().app_data_dir()?.join("browser-profile");
             std::fs::create_dir_all(&audio_root)?;
+            std::fs::create_dir_all(&browser_profile)?;
             cleanup_stale(&audio_root);
             let audio_dir = tempfile::Builder::new()
                 .prefix("session-")
@@ -169,13 +203,23 @@ fn main() {
                 app.handle().clone(),
                 &root,
                 audio_dir.path(),
+                &browser_profile,
             ))
             .map_err(std::io::Error::other)?;
             app.manage(Host {
                 backend,
                 recording: Mutex::new(None),
+                recording_starting: AtomicBool::new(false),
                 audio_dir,
             });
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            if let Err(message) = hotkey::register(app) {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    let _ = handle.emit("ainad-host-error", message);
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -186,7 +230,8 @@ fn main() {
             cancel,
             edit_transcript,
             parse_task,
-            confirm_task
+            confirm_task,
+            resume_automation
         ])
         .build(tauri::generate_context!())
         .expect("Could not start aiNad");
@@ -199,4 +244,22 @@ fn main() {
             tauri::async_runtime::block_on(host.backend.close());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_start_can_only_be_claimed_once() {
+        let starting = AtomicBool::new(false);
+        let guard = claim_recording_start(&starting).unwrap();
+
+        assert_eq!(
+            claim_recording_start(&starting).unwrap_err(),
+            "Already recording"
+        );
+        drop(guard);
+        assert!(claim_recording_start(&starting).is_ok());
+    }
 }

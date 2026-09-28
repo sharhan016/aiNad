@@ -6,6 +6,7 @@ import type {
   Snapshot,
 } from "@ainad/contracts";
 import { desktop, type Bridge } from "./bridge";
+
 const initial: Snapshot = {
   stage: "initializing",
   revision: 0,
@@ -14,22 +15,33 @@ const initial: Snapshot = {
   language: "auto",
   context: null,
   task: null,
-  message: "Starting the local speech engine…",
+  message: "Starting speech…",
   speech: null,
   timings: {},
   parserConfigured: false,
+  automation: {
+    status: "idle",
+    taskId: null,
+    portalId: null,
+    actions: [],
+    resultSet: null,
+  },
 };
-const names: Record<Snapshot["stage"], string> = {
-  initializing: "Warming up",
-  idle: "Ready to listen",
+const status: Record<Snapshot["stage"], string> = {
+  initializing: "Starting",
+  idle: "Ready",
   recording: "Listening",
-  transcribing: "Transcribing",
-  parsing: "Understanding",
-  clarification: "A little more detail",
-  awaiting_confirmation: "Ready for review",
-  confirmed: "Confirmed",
-  cancelled: "Cancelled",
-  error: "Needs attention",
+  transcribing: "Processing",
+  parsing: "Processing",
+  clarification: "Needs clarification",
+  awaiting_confirmation: "Waiting for confirmation",
+  confirmed: "Acting",
+  opening_portal: "Acting",
+  searching: "Acting",
+  waiting_for_user: "Waiting for you",
+  results: "Completed",
+  cancelled: "Ready",
+  error: "Error",
 };
 function Mic() {
   return (
@@ -39,422 +51,238 @@ function Mic() {
     </svg>
   );
 }
+
 export function App({ bridge = desktop }: { bridge?: Bridge }) {
-  const [state, setState] = useState<Snapshot>(initial),
-    [draft, setDraft] = useState(""),
-    [language, setLanguage] = useState<Language>("auto"),
-    [error, setError] = useState(""),
-    [dirty, setDirty] = useState(false),
-    [pending, setPending] = useState(false),
-    [seconds, setSeconds] = useState(0);
-  const edits = useRef<Promise<unknown>>(Promise.resolve());
-  useEffect(() => {
-    let disposed = false,
-      unsubscribe: undefined | (() => void);
-    if (!bridge.available) {
-      setError(
-        "Open the aiNad desktop app to use the microphone and local speech engine.",
-      );
-      return;
-    }
-    void (async () => {
-      try {
-        unsubscribe = await bridge.subscribe(
-          (s) => {
-            if (!disposed) setState(s);
-          },
-          (message) => {
-            if (!disposed) setError(message);
-          },
-        );
-        if (disposed) {
-          unsubscribe();
-          return;
-        }
-        const s = await bridge.snapshot();
-        if (!disposed) setState(s);
-        if (s.stage === "initializing") {
-          const ready = await bridge.initialize();
-          if (!disposed) setState(ready);
-        }
-      } catch {
-        if (!disposed)
-          setError("Could not connect to the local backend. Restart aiNad.");
-      }
-    })();
-    return () => {
-      disposed = true;
-      unsubscribe?.();
-    };
-  }, [bridge]);
-  useEffect(() => {
-    setDraft(state.originalTranscript);
-    setDirty(false);
-  }, [state.originalTranscript]);
-  useEffect(() => {
-    if (state.stage !== "recording") {
-      setSeconds(0);
-      return;
-    }
-    const timer = setInterval(
-      () => setSeconds((s) => Math.min(s + 1, 30)),
-      1000,
-    );
-    return () => clearInterval(timer);
-  }, [state.stage]);
-  const busy = ["initializing", "transcribing", "parsing"].includes(
-      state.stage,
-    ),
-    recording = state.stage === "recording";
-  async function act(action: () => Promise<unknown>) {
+  const [state, setState] = useState<Snapshot>(initial);
+  const [language, setLanguage] = useState<Language>("auto");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const held = useRef(false),
+    startOperation = useRef<Promise<void> | null>(null),
+    stateRef = useRef(state),
+    languageRef = useRef(language);
+  stateRef.current = state;
+  languageRef.current = language;
+
+  async function run(action: () => Promise<unknown>) {
     setPending(true);
     setError("");
     try {
       await action();
-    } catch (e) {
+    } catch (value) {
       setError(
-        typeof e === "string" ? e : "The operation failed. Please retry.",
+        typeof value === "string"
+          ? value
+          : "aiNad could not complete that action. Try again.",
       );
     } finally {
       setPending(false);
     }
   }
-  function edit(text: string) {
-    setDraft(text);
-    setDirty(true);
-    edits.current = edits.current
-      .catch(() => {})
-      .then(() => bridge.edit(text))
-      .catch(() =>
-        setError("Could not save the transcript edit. Please retry."),
-      );
+  function canStart(snapshot: Snapshot) {
+    return (
+      bridge.available &&
+      !!snapshot.speech &&
+      !["initializing", "recording", "transcribing", "parsing"].includes(
+        snapshot.stage,
+      )
+    );
   }
-  const reviewedTask = !dirty ? state.task : null;
-  const task =
-    reviewedTask?.type === "flight_search"
-      ? (reviewedTask.payload as FlightSearchTask)
+  function press() {
+    if (held.current || !canStart(stateRef.current)) return;
+    held.current = true;
+    const started = bridge.start(languageRef.current);
+    startOperation.current = started;
+    void run(() => started);
+  }
+  function release() {
+    if (!held.current) return;
+    held.current = false;
+    const started = startOperation.current;
+    startOperation.current = null;
+    void run(async () => {
+      await started;
+      await bridge.stop();
+    });
+  }
+
+  useEffect(() => {
+    let disposed = false,
+      unsubscribe: undefined | (() => void);
+    if (!bridge.available) {
+      setError("Open the aiNad desktop app to use push-to-talk.");
+      return;
+    }
+    void (async () => {
+      try {
+        unsubscribe = await bridge.subscribe(
+          (snapshot) => {
+            if (!disposed) setState(snapshot);
+          },
+          (message) => {
+            if (!disposed) setError(message);
+          },
+          (event) => (event === "pressed" ? press() : release()),
+        );
+        const snapshot = await bridge.snapshot();
+        if (disposed) return unsubscribe();
+        setState(snapshot);
+        if (snapshot.stage === "initializing")
+          setState(await bridge.initialize());
+      } catch {
+        if (!disposed)
+          setError("Could not connect to aiNad. Restart the application.");
+      }
+    })();
+    return () => {
+      disposed = true;
+      held.current = false;
+      unsubscribe?.();
+    };
+  }, [bridge]);
+
+  const flight =
+    state.task?.type === "flight_search"
+      ? (state.task.payload as FlightSearchTask)
       : null;
-  const portalTask =
-    reviewedTask?.type === "open_portal"
-      ? (reviewedTask.payload as OpenPortalTask)
+  const portal =
+    state.task?.type === "open_portal"
+      ? (state.task.payload as OpenPortalTask)
       : null;
-  const canRecord = bridge.available && !!state.speech && !busy && !pending;
+  const listening = state.stage === "recording";
+  const active = !["idle", "cancelled", "results", "error"].includes(
+    state.stage,
+  );
   return (
-    <main className="workspace">
-      <header className="masthead">
-        <a className="wordmark" href="#" aria-label="aiNad home">
+    <main className={`assistant ${listening ? "is-listening" : ""}`}>
+      <header>
+        <div className="brand" aria-label="aiNad">
           ai<span>Nad</span>
           <i />
-        </a>
-        <span className="edition">PERSONAL ASSISTANT / V0</span>
-        <div className="local">
-          <span /> Speech stays on this device
+        </div>
+        <div className={`state state-${state.stage}`}>
+          <i /> {status[state.stage]}
         </div>
       </header>
-      <section className="intro">
-        <div className="eyebrow">A LITTLE CLOSER TO UNDERSTOOD</div>
-        <h1>
-          Your voice.
-          <br />
-          <em>A clear next step.</em>
-        </h1>
-        <p>
-          Say what you have in mind. Review what aiNad understood.
-          <br className="desktop-break" /> You’re always the one who confirms.
-        </p>
+      <section className="presence" aria-live="polite">
+        <button
+          className="push-to-talk"
+          aria-label="Hold to talk"
+          disabled={!canStart(state) || pending}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            press();
+          }}
+          onPointerUp={release}
+          onPointerCancel={release}
+          onKeyDown={(event) => {
+            if (!event.repeat && (event.key === " " || event.key === "Enter")) {
+              event.preventDefault();
+              press();
+            }
+          }}
+          onKeyUp={(event) => {
+            if (event.key === " " || event.key === "Enter") {
+              event.preventDefault();
+              release();
+            }
+          }}
+        >
+          <span className="pulse">
+            <Mic />
+          </span>
+          <strong>{listening ? "Listening…" : "Hold to talk"}</strong>
+          <small>Control + Space</small>
+        </button>
+        <label className="language">
+          <span>Language</span>
+          <select
+            aria-label="Speech language"
+            value={language}
+            disabled={listening || pending}
+            onChange={(event) => setLanguage(event.target.value as Language)}
+          >
+            <option value="auto">Auto</option>
+            <option value="en">English</option>
+            <option value="ml">Malayalam</option>
+          </select>
+        </label>
       </section>
-      <div className="panels">
-        <section className="capture panel" aria-labelledby="capture-title">
-          <div className="panel-heading">
-            <span className="step">01</span>
-            <h2 id="capture-title">Speak naturally</h2>
-            <span className={`status-dot ${recording ? "live" : ""}`} />
-          </div>
-          <div className={`listening ${recording ? "is-recording" : ""}`}>
-            <div className="orbit">
-              <div className="voice-mark">
-                <Mic />
-              </div>
-            </div>
-            <div className="wave" aria-hidden="true">
-              {Array.from({ length: 27 }, (_, i) => (
-                <i
-                  key={i}
-                  style={{
-                    height: `${10 + Math.sin(i * 0.8) ** 2 * 22}px`,
-                    animationDelay: `${i * 0.045}s`,
-                  }}
-                />
-              ))}
-            </div>
-            <p className="listen-title">
-              {bridge.available ? names[state.stage] : "Desktop preview"}
-            </p>
-            <p className="listen-description">
-              {recording
-                ? `00:${seconds.toString().padStart(2, "0")} / 00:30`
-                : "One request. In your own words."}
-            </p>
-          </div>
-          <label className="language">
-            Speech language
-            <select
-              aria-label="Speech language"
-              value={language}
-              disabled={busy || recording || pending}
-              onChange={(e) => setLanguage(e.target.value as Language)}
-            >
-              <option value="auto">Auto · English + മലയാളം</option>
-              <option value="en">English</option>
-              <option value="ml">മലയാളം · Malayalam</option>
-            </select>
-          </label>
-          <button
-            className={`record-button ${recording ? "stop" : ""}`}
-            disabled={!canRecord}
-            onClick={() =>
-              void act(() =>
-                recording ? bridge.stop() : bridge.start(language),
-              )
-            }
-          >
-            {recording ? (
-              <>
-                <span className="stop-square" /> Stop recording
-              </>
-            ) : (
-              <>
-                <Mic /> Record a request
-              </>
-            )}
-          </button>
-          <div className="suggestion">
-            <span>TRY SAYING</span>
-            <p>“Search CCJ to AUH tomorrow morning.”</p>
-            <p lang="ml">“നാളെ കോഴിക്കോട് to Dubai flights check ചെയ്യ്”</p>
-          </div>
-          <div className="privacy">
-            Audio is processed locally. Your transcript is sent to OpenAI to
-            understand the request.
-          </div>
-        </section>
-        <section className="review panel" aria-labelledby="review-title">
-          <div className="panel-heading">
-            <span className="step">02</span>
-            <h2 id="review-title">Make sure it’s right</h2>
-            <span className="review-tag">REVIEW FIRST</span>
-          </div>
-          <div className="transcript-heading">
-            <label htmlFor="transcript">YOUR WORDS</label>
-            <span>Editable</span>
-          </div>
-          <textarea
-            id="transcript"
-            value={draft}
-            onChange={(e) => edit(e.target.value)}
-            maxLength={20000}
-            disabled={
-              !bridge.available || recording || state.stage === "initializing"
-            }
-            placeholder="Your transcript will appear here. You can correct a name, a date, or anything else."
-          />
-          {state.originalTranscript && draft !== state.originalTranscript && (
-            <details className="original">
-              <summary>Original transcript</summary>
-              <p>{state.originalTranscript}</p>
-            </details>
-          )}
-          <div className="parse-row">
-            <span>
-              {state.timings.transcriptionMs !== undefined
-                ? `Speech · ${(state.timings.transcriptionMs / 1000).toFixed(1)}s`
-                : "English first. Mixed language welcome."}
-            </span>
+      <section className="activity">
+        <div className="activity-head">
+          <span>{status[state.stage]}</span>
+          {active && (
             <button
-              className="text-button"
-              disabled={
-                !bridge.available ||
-                !draft.trim() ||
-                busy ||
-                recording ||
-                pending
-              }
-              onClick={() =>
-                void act(async () => {
-                  await edits.current;
-                  await bridge.edit(draft);
-                  setDirty(false);
-                  await bridge.parse();
-                })
-              }
-            >
-              Understand request <span aria-hidden="true">↗</span>
-            </button>
-          </div>
-          <div className="task-area">
-            {task ? (
-              <div className="task-card">
-                <div className="task-label">
-                  <span>FLIGHT SEARCH</span>
-                  <span>↗</span>
-                </div>
-                <div className="flight-meta">
-                  <div>
-                    <span>PORTAL</span>
-                    <b>
-                      {task.portal?.id === "flycreative"
-                        ? "FlyCreative"
-                        : task.portal?.id === "alhind"
-                          ? "Alhind"
-                          : "Choose before running"}
-                    </b>
-                    <small>
-                      {task.portal?.spoken ?? "No portal specified"}
-                    </small>
-                  </div>
-                </div>
-                <div className="route">
-                  <div>
-                    <strong>{task.origin.canonical}</strong>
-                    <small>
-                      {task.origin.spoken === task.origin.canonical
-                        ? "Airport code · please verify"
-                        : `${task.origin.spoken} · resolved airport`}
-                    </small>
-                  </div>
-                  <span className="route-arrow">→</span>
-                  <div>
-                    <strong>{task.destination.canonical}</strong>
-                    <small>
-                      {task.destination.spoken === task.destination.canonical
-                        ? "Airport code · please verify"
-                        : `${task.destination.spoken} · resolved airport`}
-                    </small>
-                  </div>
-                </div>
-                <div className="flight-meta">
-                  <div>
-                    <span>DEPARTURE</span>
-                    <b>{task.departureDate}</b>
-                    <small>{task.dateExpression}</small>
-                  </div>
-                  <div>
-                    <span>TIME OF DAY</span>
-                    <b>
-                      {task.timePreference === "any"
-                        ? "Any time"
-                        : task.timePreference}
-                    </b>
-                    <small>{task.timezone}</small>
-                  </div>
-                </div>
-                <details className="json">
-                  <summary>Structured task</summary>
-                  <pre>{JSON.stringify(state.task, null, 2)}</pre>
-                </details>
-              </div>
-            ) : portalTask ? (
-              <div className="task-card">
-                <div className="task-label">
-                  <span>OPEN PORTAL</span>
-                  <span>↗</span>
-                </div>
-                <div className="route">
-                  <div>
-                    <strong>
-                      {portalTask.portal.id === "flycreative"
-                        ? "FlyCreative"
-                        : "Alhind"}
-                    </strong>
-                    <small>{portalTask.portal.spoken} · configured URL</small>
-                  </div>
-                </div>
-                <details className="json">
-                  <summary>Structured task</summary>
-                  <pre>{JSON.stringify(state.task, null, 2)}</pre>
-                </details>
-              </div>
-            ) : (
-              <div className="empty-task">
-                <div className="empty-icon">↗</div>
-                <h3>
-                  {dirty
-                    ? "Your words changed."
-                    : "A request, ready to review."}
-                </h3>
-                <p>
-                  {dirty
-                    ? "Understand the edited request again to update its details."
-                    : "Your route, date and preferences will appear here after aiNad understands your words."}
-                </p>
-              </div>
-            )}
-          </div>
-          <div
-            className={`notice ${state.stage === "confirmed" ? "success" : ""}`}
-            role="status"
-            aria-live="polite"
-          >
-            <span>{state.stage === "confirmed" ? "✓" : "·"}</span>
-            {bridge.available
-              ? state.message
-              : "Launch the desktop app to try the voice pipeline."}
-          </div>
-          {error && (
-            <div className="error" role="alert">
-              {error}
-            </div>
-          )}
-          <div className="actions">
-            <button
-              className="secondary"
-              disabled={!bridge.available || state.stage === "idle" || pending}
-              onClick={() => void act(() => bridge.cancel())}
+              className="quiet"
+              onClick={() => void run(() => bridge.cancel())}
             >
               Cancel
             </button>
-            {state.stage !== "initializing" && !state.speech ? (
-              <button
-                className="primary"
-                disabled={pending || !bridge.available}
-                onClick={() => void act(() => bridge.initialize())}
-              >
-                Retry speech engine
-              </button>
-            ) : (
-              <button
-                className="primary"
-                disabled={
-                  !bridge.available ||
-                  dirty ||
-                  state.stage !== "awaiting_confirmation" ||
-                  pending
-                }
-                onClick={() => void act(() => bridge.confirm(state.revision))}
-              >
-                {state.stage === "confirmed" ? "Confirmed ✓" : "Confirm task"}
-              </button>
-            )}
+          )}
+        </div>
+        <p className="message">{error || state.message}</p>
+        {state.originalTranscript && (
+          <blockquote>{state.originalTranscript}</blockquote>
+        )}
+        {flight && (
+          <div className="task-summary">
+            <span>
+              {flight.portal?.id === "alhind" ? "Alhind" : "FlyCreative"}
+            </span>
+            <strong>
+              {flight.origin.canonical} <b>→</b> {flight.destination.canonical}
+            </strong>
+            <span>{flight.departureDate}</span>
           </div>
-          <p className="boundary">
-            Foundation preview — confirmation does not run a search.
-          </p>
-        </section>
-      </div>
-      <footer>
-        <span>
-          <i />{" "}
-          {state.speech
-            ? `${state.speech.model} / ${state.speech.device} / ${state.speech.computeType}${state.speech.fallback ? " (fallback)" : ""}`
-            : "LOCAL SPEECH ENGINE"}
-        </span>
-        <span>
-          {state.parserConfigured
-            ? "Intent parser connected to your configuration"
-            : "OpenAI key required for intent parsing"}{" "}
-          · No automation in V0
-        </span>
-      </footer>
+        )}
+        {portal && (
+          <div className="task-summary portal-summary">
+            <span>Portal</span>
+            <strong>
+              {portal.portal.id === "alhind" ? "Alhind" : "FlyCreative"}
+            </strong>
+          </div>
+        )}
+        {state.stage === "awaiting_confirmation" && (
+          <div className="confirmation">
+            <p>{state.message}</p>
+            <button
+              disabled={pending}
+              onClick={() => void run(() => bridge.confirm(state.revision))}
+            >
+              Confirm action
+            </button>
+          </div>
+        )}
+        {state.automation.resultSet && (
+          <section className="results" aria-label="Flight results">
+            <div className="results-head">
+              <strong>Flights</strong>
+              <span>{state.automation.resultSet.results.length}</span>
+            </div>
+            {state.automation.resultSet.results.length ? (
+              state.automation.resultSet.results.map((result, index) => (
+                <article key={`${result.flightNumber}-${index}`}>
+                  <div>
+                    <strong>{result.airline}</strong>
+                    <small>{result.flightNumber}</small>
+                  </div>
+                  <div>
+                    <strong>
+                      {result.departure} → {result.arrival}
+                    </strong>
+                  </div>
+                  <b>
+                    {result.currency} {result.price.toLocaleString()}
+                  </b>
+                </article>
+              ))
+            ) : (
+              <p className="empty-results">No extractable fares found.</p>
+            )}
+          </section>
+        )}
+      </section>
     </main>
   );
 }

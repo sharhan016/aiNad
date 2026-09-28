@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Controller, SafeError } from "./controller";
 import { flightHandler, resolveDate, isDate } from "./flight";
 import { openPortalHandler } from "./portals";
+import type { TaskHandler } from "./task";
 import type {
   IntentResult,
   SpeechToText,
@@ -21,7 +22,19 @@ const context = {
   capturedAt: "2026-09-27T12:00:00.000Z",
   timezone: "Asia/Kolkata",
 };
-function setup(result = { ...fixtures[0], message: "" } as IntentResult) {
+const readyFlight = {
+  ...fixtures[0],
+  status: "ready",
+  task: {
+    ...fixtures[0].task,
+    portal: { id: "alhind", spoken: "Alhind" },
+  },
+  message: "",
+} as IntentResult;
+function setup(
+  result: IntentResult = readyFlight,
+  handlers: TaskHandler[] = [flightHandler, openPortalHandler],
+) {
   const stt: SpeechToText = {
     initialize: vi.fn().mockResolvedValue(info),
     transcribe: vi.fn().mockResolvedValue({
@@ -44,22 +57,49 @@ function setup(result = { ...fixtures[0], message: "" } as IntentResult) {
       timezone: () => context.timezone,
     },
     events,
-    [flightHandler, openPortalHandler],
+    handlers,
     (s) => states.push(s),
     true,
   );
   return { c, stt, parser, events, states };
 }
 describe("task lifecycle", () => {
-  it("voice ends in review, confirmation does not execute", async () => {
+  it("voice automatically authorizes a low-risk browser lifecycle", async () => {
     const { c, states } = setup();
     await c.initialize();
     c.begin("auto");
     await c.transcribe("private.wav");
-    expect(c.state.stage).toBe("awaiting_confirmation");
-    c.confirm(c.state.revision);
-    expect(c.state.message).toBe("Task confirmed; no search executed.");
+    expect(c.state.stage).toBe("confirmed");
+    expect(c.state.message).toBe("Request understood. Starting now…");
+    expect(c.state.automation.taskId).toBe(c.state.task!.id);
     expect(states.map((s) => s.stage)).toContain("transcribing");
+  });
+  it("keeps consequential task handlers behind confirmation", async () => {
+    const consequential: TaskHandler = {
+      type: "flight_search",
+      authorization: () => "confirmation",
+      validate: (payload) => ({ ok: true, payload }),
+    };
+    const { c } = setup(readyFlight, [consequential]);
+    await c.initialize();
+    c.edit("Send the consequential action");
+    await c.parse();
+    expect(c.state.stage).toBe("awaiting_confirmation");
+    expect(c.state.task?.status).toBe("review");
+  });
+  it("publishes browser progress only for the current confirmed task", async () => {
+    const { c } = setup();
+    await c.initialize();
+    c.edit("Search CCJ to AUH tomorrow");
+    await c.parse();
+    const task = c.state.task!;
+    expect(c.automationRunning(task.id, ["open-alhind"])).toBe(true);
+    expect(c.state.stage).toBe("searching");
+    c.automationWaiting(task.id, "Complete OTP, then resume.", ["open-alhind"]);
+    expect(c.state.stage).toBe("waiting_for_user");
+    c.cancel();
+    expect(c.automationCompleted(task.id, [], null)).toBe(false);
+    expect(c.state.stage).toBe("cancelled");
   });
   it.each(fixtures)("preserves transcript: $transcript", async (fixture) => {
     const result = {
@@ -78,7 +118,7 @@ describe("task lifecycle", () => {
       expect.any(AbortSignal),
     );
     expect(c.state.stage).toBe(
-      fixture.status === "ready" ? "awaiting_confirmation" : "clarification",
+      fixture.status === "ready" ? "confirmed" : "clarification",
     );
     if (fixture.status === "ready" && fixture.task?.type === "flight_search") {
       expect((c.state.task!.payload as any).origin.spoken).toBe(
@@ -179,13 +219,30 @@ describe("task lifecycle", () => {
     );
   });
   it("rejects incomplete ready task and deterministically resolves cities", () => {
-    const missing = { ...fixtures[0].task, origin: null };
+    const missing = {
+      ...fixtures[0].task,
+      portal: { id: "alhind", spoken: "Alhind" },
+      origin: null,
+    };
     expect(flightHandler.validate(missing, context).ok).toBe(false);
-    const city = flightHandler.validate(fixtures[1].task, context);
+    const city = flightHandler.validate(
+      {
+        ...fixtures[1].task,
+        portal: { id: "alhind", spoken: "Alhind" },
+      },
+      context,
+    );
     expect(city.ok && (city.payload as any).destination).toEqual({
       kind: "airport",
       canonical: "DXB",
       spoken: "Dubai",
+    });
+  });
+  it("requires an explicit portal before flight review", () => {
+    const check = flightHandler.validate(fixtures[0].task, context);
+    expect(check).toEqual({
+      ok: false,
+      message: "Please specify the portal (Alhind or FlyCreative).",
     });
   });
 });
