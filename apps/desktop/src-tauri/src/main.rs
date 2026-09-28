@@ -236,7 +236,8 @@ fn main() {
             confirm_task,
             resume_automation,
             avatar::enter_companion_mode,
-            avatar::restore_full_mode
+            avatar::restore_full_mode,
+            avatar::start_avatar_drag
         ])
         .build(tauri::generate_context!())
         .expect("Could not start aiNad");

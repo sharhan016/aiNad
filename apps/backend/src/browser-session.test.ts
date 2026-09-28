@@ -27,6 +27,7 @@ it("launches one persistent context and reuses its page", async () => {
   expect(launch).toHaveBeenCalledTimes(1);
   expect(launch).toHaveBeenCalledWith(path.resolve(directory), {
     headless: true,
+    channel: "chrome",
     viewport: null,
   });
   await session.close();

@@ -215,8 +215,8 @@ export class AlhindAutomationDriver implements AutomationDriver {
         "dismiss-alhind-notice",
         "Dismiss Alhind's routine informational Notes dialog and continue the prepared fare search.",
         "read",
-        () => this.acceptSearchInterruption(SELECTORS.portalNotice),
-        async () => (await this.classifyAfterAction()) === "results",
+        () => this.dismissPortalNotice(),
+        async () => (await this.classifyAfterAction()) !== "notice",
       );
     if (facts.blockers.length || facts.state === "results") return [];
     if (facts.state === "unsupported")
@@ -606,6 +606,12 @@ export class AlhindAutomationDriver implements AutomationDriver {
   private async acceptSearchInterruption(selector: string): Promise<void> {
     await this.page.locator(selector).first().click({ timeout: 5000 });
     await this.waitForResults();
+  }
+
+  private async dismissPortalNotice(): Promise<void> {
+    const notice = this.page.locator(SELECTORS.portalNotice).first();
+    await notice.click({ timeout: 5000 });
+    await notice.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
   }
 
   private async submitSearch(): Promise<void> {

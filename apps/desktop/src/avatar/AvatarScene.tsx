@@ -22,6 +22,7 @@ const stateColor: Record<AvatarState, string> = {
   listening: "#ef8e70",
   processing: "#e0bd70",
   acting: "#86b5dd",
+  "waiting-for-user": "#d59b68",
   "waiting-for-confirmation": "#e1a867",
   completed: "#7aca91",
   error: "#dc725e",
@@ -51,26 +52,27 @@ function idleTrack(
 
 function createIdleClip(vrm: VRM) {
   const still: [number, number, number] = [0, 0, 0];
+  const armRotationDirection = vrm.meta.metaVersion === "0" ? -1 : 1;
   const tracks = [
     idleTrack(vrm, "leftShoulder", [
-      [0, 0, -0.1],
-      [0.01, 0, -0.11],
-      [0, 0, -0.1],
+      [0, 0, -0.1 * armRotationDirection],
+      [0.01, 0, -0.11 * armRotationDirection],
+      [0, 0, -0.1 * armRotationDirection],
     ]),
     idleTrack(vrm, "rightShoulder", [
-      [0, 0, 0.1],
-      [-0.01, 0, 0.11],
-      [0, 0, 0.1],
+      [0, 0, 0.1 * armRotationDirection],
+      [-0.01, 0, 0.11 * armRotationDirection],
+      [0, 0, 0.1 * armRotationDirection],
     ]),
     idleTrack(vrm, "leftUpperArm", [
-      [0.05, 0.08, -1.13],
-      [0.07, 0.09, -1.11],
-      [0.05, 0.08, -1.13],
+      [0.05, 0.08, -1.13 * armRotationDirection],
+      [0.07, 0.09, -1.11 * armRotationDirection],
+      [0.05, 0.08, -1.13 * armRotationDirection],
     ]),
     idleTrack(vrm, "rightUpperArm", [
-      [0.05, -0.08, 1.13],
-      [0.07, -0.09, 1.11],
-      [0.05, -0.08, 1.13],
+      [0.05, -0.08, 1.13 * armRotationDirection],
+      [0.07, -0.09, 1.11 * armRotationDirection],
+      [0.05, -0.08, 1.13 * armRotationDirection],
     ]),
     idleTrack(vrm, "leftLowerArm", [
       [0, 0.02, -0.22],

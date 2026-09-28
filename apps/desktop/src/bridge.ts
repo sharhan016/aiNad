@@ -14,6 +14,7 @@ export interface Bridge {
   resumeAutomation(): Promise<Snapshot>;
   enterCompanionMode(): Promise<void>;
   restoreFullMode(): Promise<void>;
+  startAvatarDrag(): Promise<void>;
   subscribe(
     state: (snapshot: Snapshot) => void,
     error: (message: string) => void,
@@ -33,6 +34,7 @@ export const desktop: Bridge = {
   resumeAutomation: () => invoke("resume_automation"),
   enterCompanionMode: () => invoke("enter_companion_mode"),
   restoreFullMode: () => invoke("restore_full_mode"),
+  startAvatarDrag: () => invoke("start_avatar_drag"),
   async subscribe(state, error, pushToTalk) {
     const listeners: UnlistenFn[] = [];
     try {

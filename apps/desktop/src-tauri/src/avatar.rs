@@ -80,6 +80,14 @@ pub fn restore_full_mode(app: AppHandle) -> Result<(), String> {
     main.set_focus().map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+pub fn start_avatar_drag(app: AppHandle) -> Result<(), String> {
+    app.get_webview_window(LABEL)
+        .ok_or_else(|| "Avatar window unavailable".to_string())?
+        .start_dragging()
+        .map_err(|error| error.to_string())
+}
+
 pub fn sync_with_main(app: &AppHandle) {
     let Some(main) = app.get_webview_window(MAIN_LABEL) else {
         return;

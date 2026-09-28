@@ -42,6 +42,7 @@ export class BrowserSession {
       try {
         const context = await this.launch(path.resolve(this.profileDir!), {
           headless: this.headless,
+          channel: "chrome",
           viewport: null,
         });
         this.context = context;
@@ -58,7 +59,7 @@ export class BrowserSession {
       } catch {
         throw new SafeError(
           "browser_start",
-          "Could not open aiNad’s browser. Run the browser setup and retry.",
+          "Could not open aiNad’s browser. Install Google Chrome and retry.",
         );
       }
     })();

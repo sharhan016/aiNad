@@ -15,7 +15,12 @@ body.avatar-window #root {
   overflow: hidden;
   background: transparent;
   user-select: none;
+  touch-action: none;
   cursor: pointer;
+}
+
+.avatar[data-state="listening"] {
+  cursor: grabbing;
 }
 
 .avatar canvas {
@@ -43,6 +48,11 @@ body.avatar-window #root {
   letter-spacing: 0.5px;
   text-transform: uppercase;
   box-shadow: 0 6px 20px #0005;
+  cursor: grab;
+}
+
+.avatar-status:active {
+  cursor: grabbing;
 }
 
 .avatar-status i {
@@ -62,6 +72,9 @@ body.avatar-window #root {
 .avatar[data-state="acting"] .avatar-status i {
   background: #86b5dd;
 }
+.avatar[data-state="waiting-for-user"] .avatar-status i {
+  background: #d59b68;
+}
 .avatar[data-state="waiting-for-confirmation"] .avatar-status i {
   background: #e1a867;
 }
@@ -70,4 +83,36 @@ body.avatar-window #root {
 }
 .avatar[data-state="error"] .avatar-status i {
   background: #dc725e;
+}
+
+.avatar-prompt {
+  position: absolute;
+  inset: 10px 10px auto;
+  border: 1px solid #ffffff24;
+  border-radius: 14px;
+  padding: 10px;
+  color: #f6f8f6;
+  background: #121713e8;
+  box-shadow: 0 10px 30px #0007;
+  font: 500 11px/1.35 "Segoe UI", sans-serif;
+}
+
+.avatar-prompt p {
+  margin: 0 0 8px;
+}
+
+.avatar-prompt button {
+  width: 100%;
+  border: 1px solid #ffffff26;
+  border-radius: 9px;
+  padding: 7px 10px;
+  color: #102016;
+  background: #9bd7ac;
+  font: 700 11px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+
+.avatar-prompt button:disabled {
+  cursor: default;
+  opacity: 0.65;
 }

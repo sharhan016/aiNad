@@ -279,12 +279,6 @@ export class BrowserTaskRunner {
         message:
           "Complete the CAPTCHA in the aiNad browser. aiNad will continue automatically when the portal is ready.",
       };
-    if (state === "notice" || blockers.includes("portal_notice"))
-      return {
-        kind: "waiting",
-        message:
-          "Review and dismiss the Alhind notice in the browser. aiNad will continue automatically afterward.",
-      };
     if (state === "results") {
       const parsed = FlightResultSchema.array().safeParse(
         observation.facts.results,
