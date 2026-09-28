@@ -279,6 +279,11 @@ export class BrowserTaskRunner {
         message:
           "Complete the CAPTCHA in the aiNad browser. aiNad will continue automatically when the portal is ready.",
       };
+    if (observation.facts.resultExtractionFailed === true)
+      throw new SafeError(
+        "result_extraction_failed",
+        "Flight results are visible, but aiNad could not read their details. A local diagnostic was saved for offline replay.",
+      );
     if (state === "results") {
       const parsed = FlightResultSchema.array().safeParse(
         observation.facts.results,

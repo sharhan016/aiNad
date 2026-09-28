@@ -60,10 +60,14 @@ function airportsIn(text: string): Match[] {
   return found.sort((a, b) => a.index - b.index);
 }
 
-export function parseKnownIntent(text: string): IntentResult | null {
-  const portal = portalIn(text);
+export function parseKnownIntent(
+  text: string,
+  defaultPortal: PortalReference | null = null,
+): IntentResult | null {
+  const mentionedPortal = portalIn(text);
+  const portal = mentionedPortal ?? defaultPortal;
   const lower = normalized(text);
-  if (portal && /^(?:open|launch)\b/.test(lower.trim())) {
+  if (mentionedPortal && /^(?:open|launch)\b/.test(lower.trim())) {
     return {
       status: "ready",
       task: { type: "open_portal", portal },
@@ -120,12 +124,31 @@ export function parseKnownIntent(text: string): IntentResult | null {
 }
 
 export class KnownFirstIntentParser implements IntentParser {
-  constructor(private readonly fallback: IntentParser) {}
+  constructor(
+    private readonly fallback: IntentParser,
+    private readonly defaultPortal: PortalReference | null = null,
+  ) {}
 
-  parse(text: string, context: CommandContext, signal: AbortSignal) {
+  async parse(text: string, context: CommandContext, signal: AbortSignal) {
     signal.throwIfAborted();
-    return Promise.resolve(
-      parseKnownIntent(text) ?? this.fallback.parse(text, context, signal),
-    );
+    const known = parseKnownIntent(text, this.defaultPortal);
+    if (known) return known;
+    const result = await this.fallback.parse(text, context, signal);
+    if (result.task?.type !== "flight_search" || result.task.portal)
+      return result;
+
+    const task = { ...result.task, portal: this.defaultPortal };
+    const complete =
+      result.status === "ready" &&
+      !!this.defaultPortal &&
+      !!task.origin &&
+      !!task.destination &&
+      (!!task.dateExpression || !!task.departureDate);
+    return {
+      ...result,
+      status: complete ? "ready" : result.status,
+      task,
+      message: complete ? "" : result.message,
+    };
   }
 }

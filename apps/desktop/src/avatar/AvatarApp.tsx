@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Snapshot } from "@ainad/contracts";
 import { desktop } from "../bridge";
 import { AvatarScene } from "./AvatarScene";
+import { CompanionFeedback } from "./CompanionFeedback";
 import { avatarStateFor, type AvatarState } from "./state";
 import "./avatar.css";
 
@@ -26,13 +27,29 @@ function canStartRecording(snapshot: Snapshot | null) {
 export function AvatarApp() {
   const [state, setState] = useState<AvatarState>("idle");
   const [currentSnapshot, setCurrentSnapshot] = useState<Snapshot | null>(null);
-  const [continuing, setContinuing] = useState(false);
+  const [actionPending, setActionPending] = useState(false);
+  const [localError, setLocalError] = useState("");
   const latestSnapshot = useRef<Snapshot | null>(null);
   const hold = useRef<HoldSession | null>(null);
   const suppressRestoreUntil = useRef(0);
 
-  function reportError() {
+  function reportError(error?: unknown) {
+    setLocalError(
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "aiNad could not complete that action.",
+    );
     setState("error");
+  }
+
+  function runAction(action: () => Promise<unknown>) {
+    setActionPending(true);
+    setLocalError("");
+    void action()
+      .catch(reportError)
+      .finally(() => setActionPending(false));
   }
 
   function beginHold(pointerId: number) {
@@ -79,6 +96,7 @@ export function AvatarApp() {
           if (!disposed) {
             latestSnapshot.current = nextSnapshot;
             setCurrentSnapshot(nextSnapshot);
+            setLocalError("");
             setState(avatarStateFor(nextSnapshot));
           }
         },
@@ -105,6 +123,15 @@ export function AvatarApp() {
     };
   }, []);
 
+  const feedbackVisible =
+    !!localError ||
+    (!!currentSnapshot &&
+      !["idle", "cancelled"].includes(currentSnapshot.stage));
+
+  useEffect(() => {
+    void desktop.setAvatarFeedbackVisible(feedbackVisible).catch(reportError);
+  }, [feedbackVisible]);
+
   return (
     <main
       className="avatar"
@@ -124,42 +151,33 @@ export function AvatarApp() {
           void desktop.restoreFullMode();
       }}
     >
-      <AvatarScene state={state} />
-      {currentSnapshot?.stage === "waiting_for_user" && (
-        <section
-          className="avatar-prompt"
-          aria-live="polite"
-          onPointerDown={(event) => event.stopPropagation()}
-          onPointerUp={(event) => event.stopPropagation()}
+      <div className="avatar-figure">
+        <AvatarScene state={state} />
+        <div
+          className="avatar-status"
+          title="Drag to move aiNad"
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            void desktop.startAvatarDrag();
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
         >
-          <p>{currentSnapshot.message}</p>
-          <button
-            type="button"
-            disabled={continuing}
-            onClick={() => {
-              setContinuing(true);
-              void desktop
-                .resumeAutomation()
-                .catch(reportError)
-                .finally(() => setContinuing(false));
-            }}
-          >
-            {continuing ? "Checking…" : "Continue"}
-          </button>
-        </section>
-      )}
-      <div
-        className="avatar-status"
-        title="Drag to move aiNad"
-        onPointerDown={(event) => {
-          event.stopPropagation();
-          void desktop.startAvatarDrag();
-        }}
-        onDoubleClick={(event) => event.stopPropagation()}
-      >
-        <i />
-        <span>{state.replaceAll("-", " ")}</span>
+          <i />
+          <span>{state.replaceAll("-", " ")}</span>
+        </div>
       </div>
+      <CompanionFeedback
+        snapshot={currentSnapshot}
+        error={localError}
+        busy={actionPending}
+        onContinue={() => runAction(() => desktop.resumeAutomation())}
+        onConfirm={() =>
+          currentSnapshot &&
+          runAction(() => desktop.confirm(currentSnapshot.revision))
+        }
+        onCancel={() => runAction(() => desktop.cancel())}
+        onOpenDetails={() => runAction(() => desktop.restoreFullMode())}
+      />
     </main>
   );
 }

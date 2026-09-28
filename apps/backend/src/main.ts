@@ -8,9 +8,11 @@ import {
   SafeError,
   flightHandler,
   openPortalHandler,
+  resolvePortalName,
 } from "@ainad/core";
 import { OpenAIIntentParser } from "./openai";
 import { KnownFirstIntentParser } from "./deterministic-intent";
+import { CachedIntentParser } from "./intent-cache";
 import { PythonSpeech } from "./speech";
 import { BrowserSession } from "./browser-session";
 import { BrowserTaskRunner } from "./browser-runner";
@@ -32,13 +34,29 @@ const speech = new PythonSpeech(
   python,
   path.join(process.cwd(), "services/stt/worker.py"),
 );
+const defaultPortalDefinition = resolvePortalName(
+  process.env.AINAD_DEFAULT_PORTAL || "alhind",
+);
+if (!defaultPortalDefinition)
+  throw new Error(
+    "AINAD_DEFAULT_PORTAL must name a portal registered by aiNad.",
+  );
+const defaultPortal = {
+  id: defaultPortalDefinition.id,
+  spoken: defaultPortalDefinition.name,
+};
 const controller = new Controller(
   speech,
   new KnownFirstIntentParser(
-    new OpenAIIntentParser(
-      process.env.OPENAI_API_KEY,
-      process.env.OPENAI_MODEL,
+    new CachedIntentParser(
+      new OpenAIIntentParser(
+        process.env.OPENAI_API_KEY,
+        process.env.OPENAI_MODEL,
+      ),
+      process.env.AINAD_INTENT_CACHE_PATH,
+      `${process.env.OPENAI_MODEL || "gpt-4o-mini"}:intent-v2:schema-v1`,
     ),
+    defaultPortal,
   ),
   {
     now: () => new Date(),

@@ -27,12 +27,16 @@ impl Backend {
         root: &Path,
         audio: &Path,
         browser_profile: &Path,
+        intent_cache: &Path,
+        browser_diagnostics: &Path,
     ) -> Result<Arc<Self>, String> {
         let mut child = Command::new(std::env::var("AINAD_NODE").unwrap_or_else(|_| "node".into()))
             .arg(root.join("apps/backend/dist/main.mjs"))
             .current_dir(root)
             .env("AINAD_AUDIO_ROOT", audio)
             .env("AINAD_BROWSER_PROFILE_DIR", browser_profile)
+            .env("AINAD_INTENT_CACHE_PATH", intent_cache)
+            .env("AINAD_BROWSER_DIAGNOSTICS_DIR", browser_diagnostics)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

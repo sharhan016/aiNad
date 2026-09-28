@@ -15,6 +15,7 @@ export interface Bridge {
   enterCompanionMode(): Promise<void>;
   restoreFullMode(): Promise<void>;
   startAvatarDrag(): Promise<void>;
+  setAvatarFeedbackVisible(visible: boolean): Promise<void>;
   subscribe(
     state: (snapshot: Snapshot) => void,
     error: (message: string) => void,
@@ -35,6 +36,8 @@ export const desktop: Bridge = {
   enterCompanionMode: () => invoke("enter_companion_mode"),
   restoreFullMode: () => invoke("restore_full_mode"),
   startAvatarDrag: () => invoke("start_avatar_drag"),
+  setAvatarFeedbackVisible: (visible) =>
+    invoke("set_avatar_feedback_visible", { visible }),
   async subscribe(state, error, pushToTalk) {
     const listeners: UnlistenFn[] = [];
     try {

@@ -194,8 +194,11 @@ fn main() {
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
             let audio_root = app.path().app_cache_dir()?.join("audio");
             let browser_profile = app.path().app_data_dir()?.join("browser-profile");
+            let intent_cache = app.path().app_data_dir()?.join("intent-cache.json");
+            let browser_diagnostics = app.path().app_cache_dir()?.join("browser-diagnostics");
             std::fs::create_dir_all(&audio_root)?;
             std::fs::create_dir_all(&browser_profile)?;
+            std::fs::create_dir_all(&browser_diagnostics)?;
             cleanup_stale(&audio_root);
             let audio_dir = tempfile::Builder::new()
                 .prefix("session-")
@@ -205,6 +208,8 @@ fn main() {
                 &root,
                 audio_dir.path(),
                 &browser_profile,
+                &intent_cache,
+                &browser_diagnostics,
             ))
             .map_err(std::io::Error::other)?;
             app.manage(Host {
@@ -237,7 +242,8 @@ fn main() {
             resume_automation,
             avatar::enter_companion_mode,
             avatar::restore_full_mode,
-            avatar::start_avatar_drag
+            avatar::start_avatar_drag,
+            avatar::set_avatar_feedback_visible
         ])
         .build(tauri::generate_context!())
         .expect("Could not start aiNad");

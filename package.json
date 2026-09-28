@@ -17,6 +17,7 @@
     "decision:smoke": "npm run build:backend && node apps/backend/dist/decision-smoke.mjs",
     "browser:setup": "playwright install chromium",
     "browser:smoke": "npm run build:backend && node apps/backend/dist/browser-smoke.mjs",
+    "alhind:extract": "npm run build:backend && node apps/backend/dist/alhind-extract.mjs",
     "build": "npm run typecheck && npm run build:backend && npm run build --workspace @ainad/desktop",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

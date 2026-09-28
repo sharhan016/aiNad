@@ -123,7 +123,10 @@ export class Controller {
       language,
       timings: {},
     };
-    this.publish("recording", "Listening… release the hotkey when you’re finished.");
+    this.publish(
+      "recording",
+      "Listening… release the hotkey when you’re finished.",
+    );
   }
   async transcribe(path: string) {
     if (this.state.stage !== "recording")
@@ -317,7 +320,7 @@ export class Controller {
       },
     };
     this.publish(
-      resultSet ? "results" : "confirmed",
+      "results",
       resultSet
         ? `Found ${resultSet.results.length} flight result${resultSet.results.length === 1 ? "" : "s"}.`
         : "Portal opened. No search was executed.",

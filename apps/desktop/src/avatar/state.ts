@@ -5,6 +5,7 @@ export type AvatarState =
   | "listening"
   | "processing"
   | "acting"
+  | "needs-input"
   | "waiting-for-user"
   | "waiting-for-confirmation"
   | "completed"
@@ -22,11 +23,12 @@ export function avatarStateFor(snapshot: Snapshot): AvatarState {
     case "opening_portal":
     case "searching":
       return "acting";
-    case "awaiting_confirmation":
     case "clarification":
-      return "waiting-for-confirmation";
+      return "needs-input";
     case "waiting_for_user":
       return "waiting-for-user";
+    case "awaiting_confirmation":
+      return "waiting-for-confirmation";
     case "results":
       return "completed";
     case "error":

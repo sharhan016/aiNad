@@ -164,4 +164,37 @@ describe("BrowserTaskRunner", () => {
     expect(callbacks.completed).not.toHaveBeenCalled();
     expect(callbacks.failed).not.toHaveBeenCalled();
   });
+
+  it("reports visible-but-unreadable fares as extraction failure", async () => {
+    const callbacks: BrowserRunCallbacks = {
+      running: vi.fn(),
+      waiting: vi.fn(),
+      completed: vi.fn(),
+      failed: vi.fn(),
+    };
+    const runner = new BrowserTaskRunner(
+      { page: vi.fn().mockResolvedValue({} as Page), close: vi.fn() },
+      () => ({}) as AutomationDriver,
+      () => ({
+        run: vi.fn().mockResolvedValue({
+          kind: "advanced",
+          candidateId: "submit-alhind-search",
+          executionId: "execution",
+          observation: observation({
+            state: "results",
+            results: [],
+            resultExtractionFailed: true,
+          }),
+        }),
+      }),
+      () => undefined,
+    );
+    runner.start(task, callbacks);
+    await vi.waitFor(() => expect(callbacks.failed).toHaveBeenCalled());
+    expect(callbacks.failed).toHaveBeenCalledWith(
+      expect.stringContaining("could not read"),
+      ["submit-alhind-search"],
+    );
+    expect(callbacks.completed).not.toHaveBeenCalled();
+  });
 });

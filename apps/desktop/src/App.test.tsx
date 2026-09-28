@@ -71,6 +71,7 @@ function createBridge(snapshot = base) {
     enterCompanionMode: vi.fn(),
     restoreFullMode: vi.fn(),
     startAvatarDrag: vi.fn(),
+    setAvatarFeedbackVisible: vi.fn(),
     subscribe: vi.fn().mockImplementation(async (_state, _error, hotkey) => {
       pushToTalk = hotkey;
       return () => {};

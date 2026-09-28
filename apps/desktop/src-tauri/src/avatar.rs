@@ -1,8 +1,11 @@
-use tauri::{App, AppHandle, Manager, PhysicalPosition};
+use tauri::{App, AppHandle, LogicalSize, Manager, PhysicalPosition};
 
 const LABEL: &str = "avatar";
 const MAIN_LABEL: &str = "main";
 const EDGE_MARGIN: i32 = 20;
+const AVATAR_WIDTH: f64 = 240.0;
+const AVATAR_HEIGHT: f64 = 360.0;
+const AVATAR_WITH_FEEDBACK_HEIGHT: f64 = 480.0;
 
 fn position(app: &AppHandle) -> Result<(), String> {
     let window = app
@@ -86,6 +89,24 @@ pub fn start_avatar_drag(app: AppHandle) -> Result<(), String> {
         .ok_or_else(|| "Avatar window unavailable".to_string())?
         .start_dragging()
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_avatar_feedback_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+    let avatar = app
+        .get_webview_window(LABEL)
+        .ok_or_else(|| "Avatar window unavailable".to_string())?;
+    avatar
+        .set_size(LogicalSize::new(
+            AVATAR_WIDTH,
+            if visible {
+                AVATAR_WITH_FEEDBACK_HEIGHT
+            } else {
+                AVATAR_HEIGHT
+            },
+        ))
+        .map_err(|error| error.to_string())?;
+    position(&app)
 }
 
 pub fn sync_with_main(app: &AppHandle) {

@@ -303,6 +303,77 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       });
     });
 
+    it("extracts production-style fare cards instead of matching their Flight Details links", async () => {
+      await page.setContent(`
+        <style>.fare-price::before { content: '₹'; }</style>
+        <main>
+          <article class="fare-row">
+            <div>SpiceJet</div><div>SG-5154</div>
+            <div>18:40</div><div>4 Hrs 0 Min</div><div>21:10</div>
+            <strong class="fare-price">21999.00</strong>
+            <a class="flight-details">Flight Details</a><button>BOOK</button>
+          </article>
+          <article class="fare-row">
+            <div>Indigo</div><div>6E-153,6E-1485</div>
+            <div>07:45</div><div>1 D 4 Hrs 4 Min</div><div>10:25</div>
+            <strong>₹ 22977.00</strong>
+            <a class="flight-details">Flight Details</a><button>BOOK</button>
+          </article>
+        </main>
+      `);
+      const driver = new AlhindAutomationDriver(page, portal);
+      const observation = await driver.observe(new AbortController().signal);
+      expect(observation.facts).toMatchObject({
+        state: "results",
+        results: [
+          {
+            airline: "SpiceJet",
+            flightNumber: "SG-5154",
+            departure: "18:40",
+            arrival: "21:10",
+            price: 21999,
+            currency: "INR",
+          },
+          {
+            airline: "IndiGo",
+            flightNumber: "6E-153,6E-1485",
+            departure: "07:45",
+            arrival: "10:25",
+            price: 22977,
+            currency: "INR",
+          },
+        ],
+      });
+    });
+
+    it("extracts fare cards rendered inside a portal frame", async () => {
+      await page.setContent("<iframe></iframe>");
+      const frame = page.frames().at(1)!;
+      await frame.setContent(`
+        <article>
+          <div>Oman Air</div><div>WY-224</div>
+          <div>08:15</div><div>12:40</div>
+          <strong>INR 26579.00</strong>
+          <button>BOOK</button>
+        </article>
+      `);
+      const driver = new AlhindAutomationDriver(page, portal);
+      const observation = await driver.observe(new AbortController().signal);
+      expect(observation.facts).toMatchObject({
+        state: "results",
+        results: [
+          {
+            airline: "Oman Air",
+            flightNumber: "WY-224",
+            departure: "08:15",
+            arrival: "12:40",
+            price: 26579,
+            currency: "INR",
+          },
+        ],
+      });
+    });
+
     it("refuses a FlyCreative task at the Alhind adapter", async () => {
       const driver = new AlhindAutomationDriver(page, portal);
       const observation = await driver.observe(new AbortController().signal);

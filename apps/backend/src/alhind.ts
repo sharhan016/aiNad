@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { Locator, Page } from "playwright";
 import {
-  FlightResultSchema,
   FlightSearchTaskSchema,
   type AutomationDriver,
   type CandidateAction,
@@ -11,6 +12,10 @@ import {
   type TaskEnvelope,
 } from "@ainad/contracts";
 import { SafeError, type ConfiguredPortal } from "@ainad/core";
+import {
+  parseAlhindResultCards,
+  type AlhindResultCard,
+} from "./alhind-result-parser";
 
 const SELECTORS = {
   username: "input[name='email'][placeholder='User Name']:visible",
@@ -35,9 +40,10 @@ const SELECTORS = {
     "#confirmOk:visible, button#confirmOk:visible, #btnConfirmSearch:visible, button:text-is('Ok'):visible, button:text-is('OK'):visible, .modal:visible button:has-text('OK'), .modal:visible button:has-text('Ok')",
   portalNotice:
     ".modal:visible button:text-is('OK'):visible:not(#confirmOk):not(#btnConfirmSearch), .modal:visible button:text-is('Ok'):visible:not(#confirmOk):not(#btnConfirmSearch)",
-  datepicker: "#ui-datepicker-div:visible, .ui-datepicker:visible, .datepicker:visible",
+  datepicker:
+    "#ui-datepicker-div:visible, .ui-datepicker:visible, .datepicker:visible",
   results:
-    "[data-flight-result]:visible, [data-flight-row-index]:visible, .flight-list-item:visible, .flight-details:visible, .search-result:visible, [data-flight-number]:visible",
+    "[data-flight-result]:visible, [data-flight-row-index]:visible, .flight-list-item:visible, .search-result:visible, [data-flight-number]:visible",
   resultReady:
     "[data-flight-result]:visible, button:text-is('BOOK'):visible, a:text-is('BOOK'):visible, :text-is('Flight Details'):visible",
 } as const;
@@ -73,17 +79,21 @@ type AlhindFacts = {
     cabin: string;
   };
   results: FlightResult[];
+  resultExtractionFailed: boolean;
 };
 
 export class AlhindAutomationDriver implements AutomationDriver {
   private latestObservationId: string | null = null;
   private actions = new Map<string, PrivateAction>();
   private executions = new Map<string, PrivateAction>();
+  private resultExtractionFailed = false;
+  private diagnosticWrittenForUrl = "";
 
   constructor(
     private readonly page: Page,
     private readonly portal: ConfiguredPortal,
     private readonly now: () => Date = () => new Date(),
+    private readonly diagnosticsDir = process.env.AINAD_BROWSER_DIAGNOSTICS_DIR,
   ) {
     if (portal.id !== "alhind")
       throw new Error(
@@ -94,6 +104,7 @@ export class AlhindAutomationDriver implements AutomationDriver {
   async observe(signal: AbortSignal): Promise<Observation> {
     signal.throwIfAborted();
     const onPortal = this.isPortalUrl(this.page.url());
+    if (!onPortal) this.resultExtractionFailed = false;
     const login =
       onPortal &&
       (new URL(this.page.url()).pathname
@@ -169,6 +180,7 @@ export class AlhindAutomationDriver implements AutomationDriver {
       oneWayActive,
       fields,
       results,
+      resultExtractionFailed: this.resultExtractionFailed,
     };
     const observation: Observation = {
       id: randomUUID(),
@@ -624,7 +636,9 @@ export class AlhindAutomationDriver implements AutomationDriver {
     const confirm = this.page.locator(SELECTORS.confirmation).first();
     try {
       if (await confirm.isVisible()) await confirm.click();
-      else if (!this.page.url().toLocaleLowerCase("en").includes("/searchresult/")) {
+      else if (
+        !this.page.url().toLocaleLowerCase("en").includes("/searchresult/")
+      ) {
         await confirm.waitFor({ state: "visible", timeout: 1500 });
         await confirm.click();
       }
@@ -646,21 +660,264 @@ export class AlhindAutomationDriver implements AutomationDriver {
 
   private async readResults(): Promise<FlightResult[]> {
     const rows = await this.resultRows();
-    const results: FlightResult[] = [];
-    const seen = new Set<string>();
-    for (const row of rows.slice(0, 100)) {
-      const result = await this.parseResult(row);
-      if (!result) continue;
-      const key = `${result.flightNumber}-${result.price}-${result.departure}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        results.push(result);
-      }
+    const cards: AlhindResultCard[] = [];
+    for (const row of rows.slice(0, 100))
+      cards.push(await this.snapshotRow(row));
+    const evidence = await this.discoverResultEvidence();
+    cards.push(...evidence.cards);
+    const results = parseAlhindResultCards(cards);
+    const onResultPage = this.page
+      .url()
+      .toLocaleLowerCase("en")
+      .includes("/searchresult/");
+    this.resultExtractionFailed =
+      onResultPage && results.length === 0 && !evidence.explicitEmpty;
+    if (
+      this.resultExtractionFailed &&
+      this.diagnosticsDir &&
+      this.diagnosticWrittenForUrl !== this.page.url()
+    ) {
+      this.diagnosticWrittenForUrl = this.page.url();
+      await this.writeResultDiagnostic({
+        version: 1,
+        observedAt: this.now().toISOString(),
+        page: this.safeDiagnosticUrl(this.page.url()),
+        cards,
+        frames: evidence.frames,
+      });
     }
     return results;
   }
 
+  private async snapshotRow(row: Locator): Promise<AlhindResultCard> {
+    return row.evaluate((element) => {
+      const pseudo = [element, ...Array.from(element.querySelectorAll("*"))]
+        .slice(0, 250)
+        .flatMap((item) =>
+          ["::before", "::after"].map(
+            (kind) => getComputedStyle(item, kind).content,
+          ),
+        )
+        .filter((value) => value && value !== "none" && value !== "normal")
+        .join(" ")
+        .slice(0, 500);
+      return {
+        text: ((element as HTMLElement).innerText || "").slice(0, 4000),
+        pseudoText: pseudo,
+        attributes: {
+          airline: element.getAttribute("data-airline"),
+          flightNumber: element.getAttribute("data-flight-number"),
+          departure: element.getAttribute("data-departure"),
+          arrival: element.getAttribute("data-arrival"),
+          price: element.getAttribute("data-price"),
+          currency: element.getAttribute("data-currency"),
+        },
+      };
+    });
+  }
+
+  private async discoverResultEvidence() {
+    const cards: AlhindResultCard[] = [];
+    const frames: unknown[] = [];
+    let explicitEmpty = false;
+    for (const frame of this.page.frames()) {
+      const evidence = await frame
+        .evaluate(() => {
+          const clean = (value: string) =>
+            value
+              .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[email]")
+              .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/gi, "[identifier]")
+              .replace(/\s+/g, " ")
+              .trim();
+          const pseudoText = (root: Element) =>
+            [root, ...Array.from(root.querySelectorAll("*"))]
+              .slice(0, 250)
+              .flatMap((item) =>
+                ["::before", "::after"].map(
+                  (kind) => getComputedStyle(item, kind).content,
+                ),
+              )
+              .filter(
+                (value) => value && value !== "none" && value !== "normal",
+              )
+              .join(" ")
+              .slice(0, 500);
+          const controls = Array.from(
+            document.querySelectorAll<HTMLElement>("button, a, input"),
+          ).filter((element) => {
+            const label = clean(
+              element.innerText || (element as HTMLInputElement).value || "",
+            ).toUpperCase();
+            return (
+              element.offsetParent !== null &&
+              (label === "BOOK" || label === "FLIGHT DETAILS")
+            );
+          });
+          const resultCards: AlhindResultCard[] = [];
+          const traces: unknown[] = [];
+          for (const control of controls.slice(0, 100)) {
+            const ancestors: unknown[] = [];
+            let candidate = control.parentElement;
+            for (let depth = 0; candidate && depth < 12; depth++) {
+              if (candidate.tagName === "BODY") break;
+              const text = clean(candidate.innerText || "");
+              const pseudo = pseudoText(candidate);
+              ancestors.push({
+                depth,
+                tag: candidate.tagName,
+                id: candidate.id || null,
+                classes:
+                  typeof candidate.className === "string"
+                    ? candidate.className.slice(0, 300)
+                    : null,
+                text: text.slice(0, 1000),
+                pseudoText: pseudo,
+              });
+              const hasFlight = /\b[A-Z0-9]{2,3}[-\s]?\d{1,4}\b/.test(text);
+              const hasTimes =
+                [...text.matchAll(/\b\d{1,2}:\d{2}\b/g)].length >= 2;
+              const hasFare =
+                /(?:₹|INR|)\s*[\d,]+(?:\.\d{1,2})?/i.test(
+                  `${text} ${pseudo}`,
+                ) || /\b[\d,]{4,9}\.\d{2}\b/.test(text);
+              if (hasFlight && hasTimes && hasFare) {
+                resultCards.push({
+                  text: text.slice(0, 4000),
+                  pseudoText: pseudo,
+                  attributes: {
+                    airline: candidate.getAttribute("data-airline"),
+                    flightNumber: candidate.getAttribute("data-flight-number"),
+                    departure: candidate.getAttribute("data-departure"),
+                    arrival: candidate.getAttribute("data-arrival"),
+                    price: candidate.getAttribute("data-price"),
+                    currency: candidate.getAttribute("data-currency"),
+                  },
+                });
+                break;
+              }
+              candidate = candidate.parentElement;
+            }
+            traces.push({
+              control: clean(
+                control.innerText || (control as HTMLInputElement).value || "",
+              ).slice(0, 100),
+              ancestors,
+            });
+          }
+          const bodyText = clean(document.body?.innerText || "");
+          return {
+            controlCount: controls.length,
+            explicitEmpty:
+              /\b(no flights?|no results?|no fares?|flight not found)\b/i.test(
+                bodyText,
+              ),
+            cards: resultCards,
+            traces,
+          };
+        })
+        .catch(() => null);
+      if (!evidence) continue;
+      cards.push(...evidence.cards);
+      explicitEmpty ||= evidence.explicitEmpty;
+      frames.push({
+        url: this.safeDiagnosticUrl(frame.url()),
+        controlCount: evidence.controlCount,
+        traces: evidence.traces,
+      });
+    }
+    return { cards, frames, explicitEmpty };
+  }
+
+  private async writeResultDiagnostic(diagnostic: unknown) {
+    try {
+      const directory = path.resolve(this.diagnosticsDir!);
+      await mkdir(directory, { recursive: true });
+      const body = JSON.stringify(diagnostic, null, 2) + "\n";
+      await writeFile(
+        path.join(directory, "alhind-results-latest.json"),
+        body,
+        {
+          encoding: "utf8",
+          mode: 0o600,
+        },
+      );
+      process.stderr.write(
+        JSON.stringify({
+          name: "alhind_result_diagnostic",
+          status: "written",
+        }) + "\n",
+      );
+    } catch {
+      process.stderr.write(
+        JSON.stringify({ name: "alhind_result_diagnostic", status: "failed" }) +
+          "\n",
+      );
+    }
+  }
+
+  private safeDiagnosticUrl(raw: string) {
+    try {
+      const url = new URL(raw);
+      return `${url.origin}${url.pathname.replace(
+        /[0-9a-f]{8}-[0-9a-f-]{27,}/gi,
+        "[identifier]",
+      )}`;
+    } catch {
+      return "unavailable";
+    }
+  }
+
   private async resultRows(): Promise<Locator[]> {
+    const rowSelectors = await this.page.evaluate(() => {
+      const controls = Array.from(
+        document.querySelectorAll<HTMLElement>("button, a, input"),
+      ).filter(
+        (element) =>
+          (element.innerText || (element as HTMLInputElement).value || "")
+            .trim()
+            .toUpperCase() === "BOOK" && element.offsetParent !== null,
+      );
+      const selectors: string[] = [];
+      controls.slice(0, 100).forEach((control) => {
+        let candidate = control.parentElement;
+        while (candidate && candidate.tagName !== "BODY") {
+          const text = (candidate.innerText || "").replace(/\s+/g, " ");
+          const pseudo = [
+            candidate,
+            ...Array.from(candidate.querySelectorAll("*")),
+          ]
+            .slice(0, 250)
+            .flatMap((item) =>
+              ["::before", "::after"].map(
+                (kind) => getComputedStyle(item, kind).content,
+              ),
+            )
+            .filter((value) => value && value !== "none" && value !== "normal")
+            .join(" ");
+          if (
+            (/(?:₹|INR|)\s*[\d,]+(?:\.\d{1,2})?/i.test(`${text} ${pseudo}`) ||
+              /\b[\d,]{4,9}\.\d{2}\b/.test(text)) &&
+            /\b[A-Z0-9]{2,3}[-\s]?\d{1,4}\b/.test(text) &&
+            [...text.matchAll(/\b\d{1,2}:\d{2}\b/g)].length >= 2
+          ) {
+            const existing = candidate.getAttribute("data-ainad-flight-row");
+            const marker = existing ?? `ainad-${selectors.length}`;
+            if (!existing)
+              candidate.setAttribute("data-ainad-flight-row", marker);
+            const selector = `[data-ainad-flight-row="${marker}"]`;
+            if (!selectors.includes(selector)) selectors.push(selector);
+            break;
+          }
+          candidate = candidate.parentElement;
+        }
+      });
+      return [...new Set(selectors)];
+    });
+    if (rowSelectors.length > 0)
+      return rowSelectors.map((selector) =>
+        this.page.locator(selector).first(),
+      );
+
     const structured = this.page.locator(SELECTORS.results);
     const structuredCount = Math.min(await structured.count(), 100);
     if (structuredCount > 0)
@@ -668,17 +925,15 @@ export class AlhindAutomationDriver implements AutomationDriver {
         structured.nth(index),
       );
 
-    const books = this.page.locator(
-      "button:text-is('BOOK'):visible, a:text-is('BOOK'):visible, input[value='BOOK' i]:visible",
-    );
+    const details = this.page.locator(":text-is('Flight Details'):visible");
     const rows: Locator[] = [];
-    const bookCount = Math.min(await books.count(), 100);
-    for (let index = 0; index < bookCount; index++) {
-      let ancestor = books.nth(index).locator("xpath=..");
+    const detailCount = Math.min(await details.count(), 100);
+    for (let index = 0; index < detailCount; index++) {
+      let ancestor = details.nth(index).locator("xpath=..");
       for (let depth = 0; depth < 12; depth++) {
         const text = (await ancestor.innerText()).replace(/\s+/g, " ").trim();
         if (
-          /(?:₹|INR\s*|\s*)[\d,]+(?:\.\d{1,2})?/i.test(text) &&
+          /(?:₹|INR|)\s*[\d,]+(?:\.\d{1,2})?/i.test(text) &&
           /\b[A-Z0-9]{2,3}[-\s]?\d{1,4}\b/.test(text) &&
           [...text.matchAll(/\b\d{1,2}:\d{2}\b/g)].length >= 2
         ) {
@@ -689,56 +944,6 @@ export class AlhindAutomationDriver implements AutomationDriver {
       }
     }
     return rows;
-  }
-
-  private async parseResult(row: Locator): Promise<FlightResult | null> {
-    const attributes = await row.evaluate((element) => ({
-      airline: element.getAttribute("data-airline"),
-      flightNumber: element.getAttribute("data-flight-number"),
-      departure: element.getAttribute("data-departure"),
-      arrival: element.getAttribute("data-arrival"),
-      price: element.getAttribute("data-price"),
-      currency: element.getAttribute("data-currency"),
-    }));
-    const direct = FlightResultSchema.safeParse({
-      ...attributes,
-      price: attributes.price === null ? Number.NaN : Number(attributes.price),
-    });
-    if (direct.success) return direct.data;
-    const text = (await row.innerText()).replace(/\s+/g, " ").trim();
-    const price = /(?:₹|INR\s*|\s*)([\d,]+(?:\.\d{1,2})?)/i.exec(text);
-    const flight = /\b([A-Z0-9]{2,3}[-\s]?\d{1,4})\b/.exec(text);
-    const times = [...text.matchAll(/\b(\d{1,2}:\d{2})\b/g)].map(
-      (match) => match[1],
-    );
-    const airlines = [
-      "Air India Express",
-      "Air India",
-      "IndiGo",
-      "SpiceJet",
-      "Akasa Air",
-      "Emirates",
-      "Qatar Airways",
-      "Etihad Airways",
-      "Air Arabia",
-      "FlyNas",
-      "Flydubai",
-      "Gulf Air",
-      "Oman Air",
-      "Saudia",
-    ];
-    const airline = airlines.find((value) =>
-      text.toLocaleLowerCase("en").includes(value.toLocaleLowerCase("en")),
-    );
-    const parsed = FlightResultSchema.safeParse({
-      airline,
-      flightNumber: flight?.[1].replace(/\s+/g, " "),
-      departure: times[0],
-      arrival: times[1],
-      price: price ? Number(price[1].replace(/,/g, "")) : Number.NaN,
-      currency: "INR",
-    });
-    return parsed.success ? parsed.data : null;
   }
 
   private hasAirport(value: string, iata: string): boolean {

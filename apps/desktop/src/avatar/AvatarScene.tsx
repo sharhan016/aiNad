@@ -22,6 +22,7 @@ const stateColor: Record<AvatarState, string> = {
   listening: "#ef8e70",
   processing: "#e0bd70",
   acting: "#86b5dd",
+  "needs-input": "#d6ad72",
   "waiting-for-user": "#d59b68",
   "waiting-for-confirmation": "#e1a867",
   completed: "#7aca91",
