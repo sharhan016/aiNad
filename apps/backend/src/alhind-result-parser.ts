@@ -33,15 +33,6 @@ const AIRLINES = [
 export function parseAlhindResultCard(
   card: AlhindResultCard,
 ): FlightResult | null {
-  const direct = FlightResultSchema.safeParse({
-    ...card.attributes,
-    price:
-      card.attributes.price === null
-        ? Number.NaN
-        : Number(card.attributes.price.replace(/,/g, "")),
-  });
-  if (direct.success) return direct.data;
-
   const text = card.text.normalize("NFKC").replace(/\s+/g, " ").trim();
   const combined = `${text} ${card.pseudoText}`;
   const currencyPrices = [
@@ -61,13 +52,44 @@ export function parseAlhindResultCard(
   const airline = AIRLINES.find((value) =>
     text.toLocaleLowerCase("en").includes(value.toLocaleLowerCase("en")),
   );
+  const duration =
+    /\b(?:(\d+)\s*D(?:ays?)?\s*)?(?:(\d+)\s*Hrs?\s*)?(?:(\d+)\s*Min(?:s|utes?)?)\b/i.exec(
+      text,
+    );
+  const durationMinutes = duration
+    ? Number(duration[1] ?? 0) * 1440 +
+      Number(duration[2] ?? 0) * 60 +
+      Number(duration[3] ?? 0)
+    : null;
+  const stop = /\b(\d+)\s*Stops?\b/i.exec(text);
+  const baggage = /\b(\d+(?:\.\d+)?\s*(?:KG|Kilograms?))\b/i.exec(text);
+  const seats = /\b(\d+)\s*Seats?\s*left\b/i.exec(text);
+  const refundable = /\bNon\s*Refundable\b/i.test(text)
+    ? false
+    : /\bRefundable\b/i.test(text)
+      ? true
+      : null;
   const parsed = FlightResultSchema.safeParse({
-    airline,
-    flightNumber: flight?.[1].replace(/\s+/g, ""),
-    departure: times[0],
-    arrival: times[1],
-    price: prices.length > 0 ? Math.min(...prices) : Number.NaN,
-    currency: "INR",
+    airline: card.attributes.airline ?? airline,
+    flightNumber:
+      card.attributes.flightNumber ?? flight?.[1].replace(/\s+/g, ""),
+    departure: card.attributes.departure ?? times[0],
+    arrival: card.attributes.arrival ?? times[1],
+    price:
+      card.attributes.price === null
+        ? prices.length > 0
+          ? Math.min(...prices)
+          : Number.NaN
+        : Number(card.attributes.price.replace(/,/g, "")),
+    currency: card.attributes.currency ?? "INR",
+    durationMinutes:
+      durationMinutes && durationMinutes > 0 ? durationMinutes : null,
+    stops: stop ? Number(stop[1]) : null,
+    cabin: "Economy",
+    fareFamily: null,
+    refundable,
+    baggage: baggage?.[1] ?? null,
+    seatsRemaining: seats ? Number(seats[1]) : null,
   });
   return parsed.success ? parsed.data : null;
 }

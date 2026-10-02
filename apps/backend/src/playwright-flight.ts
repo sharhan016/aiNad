@@ -7,10 +7,11 @@ import {
   type CandidateAction,
   type FlightResult,
   type FlightResultSet,
+  type FlightSearchTask,
   type Observation,
   type TaskEnvelope,
 } from "@ainad/contracts";
-import { SafeError } from "@ainad/core";
+import { normalizeFlightOffers, SafeError } from "@ainad/core";
 
 type PrivateAction = {
   observationId: string;
@@ -203,11 +204,24 @@ export class PlaywrightFlightSearchDriver implements AutomationDriver {
     return parsed.success ? parsed.data : [];
   }
 
-  extractResultSet(observation: Observation): FlightResultSet {
+  extractResultSet(
+    observation: Observation,
+    task: FlightSearchTask,
+  ): FlightResultSet {
+    if (!task.portal)
+      throw new Error("Portal is required for result provenance.");
+    const sourceUrl = String(
+      (observation.facts as { url?: unknown }).url ?? "about:blank",
+    );
+    const observedAt = observation.capturedAt;
     return {
-      results: this.extractResults(observation),
-      sourceUrl: String((observation.facts as { url?: unknown }).url ?? ""),
-      observedAt: observation.capturedAt,
+      results: normalizeFlightOffers(this.extractResults(observation), task, {
+        portalId: task.portal.id,
+        sourceUrl,
+        observedAt,
+      }),
+      sourceUrl,
+      observedAt,
     };
   }
 

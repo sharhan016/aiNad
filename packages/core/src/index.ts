@@ -5,3 +5,5 @@ export * from "./decision";
 export * from "./automation";
 export * from "./locations";
 export * from "./portals";
+export * from "./conversation";
+export * from "./offers";

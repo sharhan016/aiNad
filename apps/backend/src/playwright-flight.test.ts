@@ -7,7 +7,7 @@ import { PlaywrightFlightSearchDriver } from "./playwright-flight";
 
 const payload: FlightSearchTask = {
   type: "flight_search",
-  portal: null,
+  portal: { id: "alhind", spoken: "Alhind" },
   origin: { kind: "airport", canonical: "CCJ", spoken: "CCJ" },
   destination: { kind: "airport", canonical: "AUH", spoken: "AUH" },
   dateExpression: "tomorrow",
@@ -98,9 +98,21 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         new AbortController().signal,
       );
       expect(verified.satisfied).toBe(true);
-      expect(driver.extractResultSet(verified.observation)).toMatchObject({
+      expect(
+        driver.extractResultSet(verified.observation, payload),
+      ).toMatchObject({
         sourceUrl: "about:blank",
-        results: [{ flightNumber: "3L 204", price: 520, currency: "AED" }],
+        results: [
+          {
+            portalId: "alhind",
+            origin: "CCJ",
+            destination: "AUH",
+            departureDate: "2026-10-01",
+            flightNumber: "3L 204",
+            price: 520,
+            currency: "AED",
+          },
+        ],
       });
     });
 

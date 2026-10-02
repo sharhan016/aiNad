@@ -5,6 +5,7 @@ await build({
     "apps/backend/src/decision-smoke.ts",
     "apps/backend/src/browser-smoke.ts",
     "apps/backend/src/alhind-extract.ts",
+    "apps/backend/src/flycreative-inspect.ts",
   ],
   outdir: "apps/backend/dist",
   outExtension: { ".js": ".mjs" },

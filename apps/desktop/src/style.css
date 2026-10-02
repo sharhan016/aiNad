@@ -304,6 +304,20 @@ blockquote {
 .results article b {
   color: #c9d7cd;
 }
+.results article.result-highlight {
+  border: 1px solid #637d6d;
+  border-radius: 10px;
+  padding: 15px;
+  background: #17221b;
+}
+.results article.result-preferred {
+  padding-inline: 12px;
+  background: #ffffff03;
+}
+.results-head--all {
+  margin-top: 10px;
+  color: var(--muted);
+}
 @keyframes listening {
   50% {
     transform: scale(1.035);

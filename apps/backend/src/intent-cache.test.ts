@@ -64,3 +64,42 @@ it("does not reuse relative-date intent on another local date", async () => {
   );
   expect(fallback.parse).toHaveBeenCalledTimes(2);
 });
+
+it("does not reuse intent across different conversation context", async () => {
+  directory = await mkdtemp(path.join(tmpdir(), "ainad-intent-cache-"));
+  const file = path.join(directory, "intent.json");
+  const fallback: IntentParser = { parse: vi.fn().mockResolvedValue(result) };
+  const parser = new CachedIntentParser(fallback, file, "parser-v1");
+  const base = {
+    capturedAt: "2026-09-28T12:00:00Z",
+    timezone: "Asia/Kolkata",
+  };
+  const remembered = {
+    draft: {
+      type: "flight_search" as const,
+      portal: { id: "alhind" as const, spoken: "Alhind" },
+      origin: { kind: "airport" as const, canonical: "CCJ", spoken: "CCJ" },
+      destination: {
+        kind: "airport" as const,
+        canonical: "DXB",
+        spoken: "DXB",
+      },
+      dateExpression: "2026-09-29",
+      departureDate: "2026-09-29",
+      timePreference: "any" as const,
+    },
+    state: "validated" as const,
+    updatedAt: base.capturedAt,
+    provenance: {},
+  };
+  await parser.parse("check there also", base, new AbortController().signal);
+  await parser.parse(
+    "check there also",
+    {
+      ...base,
+      conversation: { lastFlight: remembered, pendingFlight: null },
+    },
+    new AbortController().signal,
+  );
+  expect(fallback.parse).toHaveBeenCalledTimes(2);
+});

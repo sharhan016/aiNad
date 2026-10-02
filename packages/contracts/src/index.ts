@@ -81,13 +81,62 @@ export const FlightResultSchema = z
     arrival: z.string().min(1).max(100),
     price: z.number().nonnegative(),
     currency: z.string().regex(/^[A-Z]{3}$/),
+    durationMinutes: z.number().int().nonnegative().nullable().optional(),
+    stops: z.number().int().nonnegative().nullable().optional(),
+    cabin: z.string().min(1).max(50).nullable().optional(),
+    fareFamily: z.string().min(1).max(100).nullable().optional(),
+    refundable: z.boolean().nullable().optional(),
+    baggage: z.string().min(1).max(100).nullable().optional(),
+    seatsRemaining: z.number().int().nonnegative().nullable().optional(),
   })
   .strict();
 export type FlightResult = z.infer<typeof FlightResultSchema>;
+export const PassengerMixSchema = z
+  .object({
+    adults: z.number().int().nonnegative(),
+    children: z.number().int().nonnegative(),
+    infants: z.number().int().nonnegative(),
+  })
+  .strict();
+export const FlightOfferSchema = FlightResultSchema.extend({
+  portalId: PortalIdSchema,
+  offerRef: z.string().min(1).max(200).nullable(),
+  itineraryKey: z.string().min(1).max(500),
+  origin: z.string().regex(/^[A-Z]{3}$/),
+  destination: z.string().regex(/^[A-Z]{3}$/),
+  departureDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  flightNumbers: z.array(z.string().min(1).max(30)).min(1).max(8),
+  marketingAirline: z.string().min(1).max(100),
+  operatingAirlines: z.array(z.string().min(1).max(100)).max(8),
+  durationMinutes: z.number().int().nonnegative().nullable(),
+  stops: z.number().int().nonnegative().nullable(),
+  cabin: z.string().min(1).max(50).nullable(),
+  fareFamily: z.string().min(1).max(100).nullable(),
+  refundable: z.boolean().nullable(),
+  baggage: z.string().min(1).max(100).nullable(),
+  seatsRemaining: z.number().int().nonnegative().nullable(),
+  passengers: PassengerMixSchema,
+  priceScope: z.enum(["total", "per_passenger", "unknown"]),
+  sourceUrl: z.string().min(1).max(1000),
+  observedAt: z.string().datetime(),
+  missingFields: z.array(z.string().min(1).max(50)).max(20),
+}).strict();
+export type FlightOffer = z.infer<typeof FlightOfferSchema>;
+export interface PreferredAirlineOffer {
+  airline: string;
+  offer: FlightOffer;
+}
+export interface FlightOfferSummary {
+  lowestOverall: FlightOffer | null;
+  lowestByPreferredAirline: PreferredAirlineOffer[];
+  comparedCurrency: string | null;
+  warnings: string[];
+}
 export interface FlightResultSet {
-  results: FlightResult[];
+  results: FlightOffer[];
   sourceUrl: string;
   observedAt: string;
+  summary?: FlightOfferSummary;
 }
 export interface AutomationState {
   status: "idle" | "running" | "waiting_for_user" | "completed" | "failed";
@@ -106,6 +155,19 @@ export const IntentResultSchema = z
   })
   .strict();
 export type IntentResult = z.infer<typeof IntentResultSchema>;
+export type FlightMemoryField =
+  "portal" | "origin" | "destination" | "departureDate" | "timePreference";
+export type FieldProvenance = "explicit" | "inherited" | "default";
+export interface RememberedFlight {
+  draft: FlightDraft;
+  state: "validated" | "clarification";
+  updatedAt: string;
+  provenance: Partial<Record<FlightMemoryField, FieldProvenance>>;
+}
+export interface ConversationContext {
+  lastFlight: RememberedFlight | null;
+  pendingFlight: RememberedFlight | null;
+}
 export interface TaskEnvelope<T = unknown> {
   id: string;
   revision: number;
@@ -116,6 +178,7 @@ export interface TaskEnvelope<T = unknown> {
 export interface CommandContext {
   capturedAt: string;
   timezone: string;
+  conversation?: ConversationContext;
 }
 export interface Transcript {
   text: string;

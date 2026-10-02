@@ -237,7 +237,10 @@ export class Controller {
           ...this.state,
           automation: this.automationFor(task),
         };
-        this.publish("confirmed", "Request understood. Starting now…");
+        this.publish(
+          "confirmed",
+          result.message || "Request understood. Starting now…",
+        );
       } else {
         this.publish(
           "awaiting_confirmation",
@@ -322,7 +325,9 @@ export class Controller {
     this.publish(
       "results",
       resultSet
-        ? `Found ${resultSet.results.length} flight result${resultSet.results.length === 1 ? "" : "s"}.`
+        ? resultSet.summary?.lowestOverall
+          ? `Best available: ${resultSet.summary.lowestOverall.airline} · ${resultSet.summary.lowestOverall.currency} ${resultSet.summary.lowestOverall.price.toLocaleString("en-IN")}. ${resultSet.results.length} fare${resultSet.results.length === 1 ? "" : "s"} found.`
+          : `Found ${resultSet.results.length} flight result${resultSet.results.length === 1 ? "" : "s"}.`
         : "Portal opened. No search was executed.",
     );
     return true;

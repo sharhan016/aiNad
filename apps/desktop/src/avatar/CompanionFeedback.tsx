@@ -54,7 +54,27 @@ export function CompanionFeedback({
   if (!snapshot || ["idle", "cancelled"].includes(snapshot.stage)) return null;
 
   const summary = taskSummary(snapshot);
-  const results = snapshot.automation.resultSet?.results ?? [];
+  const resultSet = snapshot.automation.resultSet;
+  const results = resultSet?.results ?? [];
+  const highlightedResults = resultSet?.summary
+    ? [
+        resultSet.summary.lowestOverall,
+        ...resultSet.summary.lowestByPreferredAirline.map(
+          (entry) => entry.offer,
+        ),
+      ]
+        .filter((result) => result !== null)
+        .filter(
+          (result, index, all) =>
+            all.findIndex(
+              (candidate) =>
+                candidate.itineraryKey === result.itineraryKey &&
+                candidate.portalId === result.portalId &&
+                candidate.price === result.price,
+            ) === index,
+        )
+        .slice(0, 2)
+    : results.slice(0, 2);
 
   return (
     <aside
@@ -140,12 +160,15 @@ export function CompanionFeedback({
         <>
           <strong>Completed</strong>
           <p>{snapshot.message}</p>
-          {results.slice(0, 2).map((result, index) => (
+          {highlightedResults.map((result, index) => (
             <div
               className="companion-result"
               key={`${result.flightNumber}-${index}`}
             >
-              <span>{result.airline}</span>
+              <span>
+                {index === 0 && resultSet?.summary ? "Best · " : ""}
+                {result.airline}
+              </span>
               <b>
                 {result.currency} {result.price.toLocaleString()}
               </b>

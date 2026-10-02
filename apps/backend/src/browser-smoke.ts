@@ -26,7 +26,7 @@ try {
   await page.setContent(flightSearchFixture);
   const payload: FlightSearchTask = {
     type: "flight_search",
-    portal: null,
+    portal: { id: "alhind", spoken: "Alhind" },
     origin: { kind: "airport", canonical: "CCJ", spoken: "CCJ" },
     destination: { kind: "airport", canonical: "AUH", spoken: "AUH" },
     dateExpression: "2026-10-01",
@@ -50,6 +50,7 @@ try {
   const actions: string[] = [];
   let resultSet = driver.extractResultSet(
     await driver.observe(cancellation.signal),
+    payload,
   );
   for (let step = 0; step < 6 && resultSet.results.length === 0; step++) {
     const outcome = await controller.run(task, cancellation.signal);
@@ -59,7 +60,7 @@ try {
         `${outcome.kind}: ${outcome.reason}`,
       );
     actions.push(outcome.candidateId);
-    resultSet = driver.extractResultSet(outcome.observation);
+    resultSet = driver.extractResultSet(outcome.observation, payload);
   }
   if (!resultSet.results.length)
     throw new SafeError(

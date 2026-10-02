@@ -105,6 +105,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       const actions: string[] = [];
       let results = driver.extractResultSet(
         await driver.observe(new AbortController().signal),
+        payload,
       );
       for (let step = 0; step < 8 && results.results.length === 0; step++) {
         const outcome = await controller.run(
@@ -114,7 +115,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         expect(outcome.kind).toBe("advanced");
         if (outcome.kind !== "advanced") break;
         actions.push(outcome.candidateId);
-        results = driver.extractResultSet(outcome.observation);
+        results = driver.extractResultSet(outcome.observation, payload);
       }
       expect(actions).toEqual([
         "select-origin",

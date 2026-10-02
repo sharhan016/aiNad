@@ -142,9 +142,9 @@ The detailed full list remains available on demand. When a customer quote exists
 
 ## Implementation order
 
-1. Before implementing FlyCreative, expand the normalized result schema and migrate the current Alhind adapter without changing its working search flow.
-2. Add deterministic deduplication, itinerary grouping and ranking with configurable preferred airlines.
-3. Change the companion/main UI to show the shortlist and retain a detailed-results view.
+1. **Implemented:** before implementing FlyCreative, expand the normalized result schema and migrate the current Alhind adapter without changing its working search flow.
+2. **Partially implemented:** add deterministic deduplication, itinerary grouping and ranking with configurable preferred airlines. Lowest-overall and preferred-airline ranking are complete; cross-portal itinerary/fare-condition grouping remains.
+3. **Implemented for the current result set:** change the companion/main UI to show the shortlist and retain a detailed-results view.
 4. After FlyCreative works, aggregate both portal result sets under one search session and compare matching offers.
 5. Introduce SQLite-backed search snapshots and `QuoteRepository` records.
 6. Add the versioned `BusinessPolicyProvider` and quoted-price commitment calculation.

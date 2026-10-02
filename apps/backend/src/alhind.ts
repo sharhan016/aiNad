@@ -8,10 +8,15 @@ import {
   type CandidateAction,
   type FlightResult,
   type FlightResultSet,
+  type FlightSearchTask,
   type Observation,
   type TaskEnvelope,
 } from "@ainad/contracts";
-import { SafeError, type ConfiguredPortal } from "@ainad/core";
+import {
+  normalizeFlightOffers,
+  SafeError,
+  type ConfiguredPortal,
+} from "@ainad/core";
 import {
   parseAlhindResultCards,
   type AlhindResultCard,
@@ -392,12 +397,20 @@ export class AlhindAutomationDriver implements AutomationDriver {
     return { satisfied, observation: await this.observe(signal) };
   }
 
-  extractResultSet(observation: Observation): FlightResultSet {
+  extractResultSet(
+    observation: Observation,
+    task: FlightSearchTask,
+  ): FlightResultSet {
     const facts = observation.facts as unknown as AlhindFacts;
+    const observedAt = observation.capturedAt;
     return {
-      results: facts.results,
+      results: normalizeFlightOffers(facts.results, task, {
+        portalId: "alhind",
+        sourceUrl: facts.url,
+        observedAt,
+      }),
       sourceUrl: facts.url,
-      observedAt: observation.capturedAt,
+      observedAt,
     };
   }
 

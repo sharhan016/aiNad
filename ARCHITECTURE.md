@@ -2,7 +2,7 @@
 
 The current implementation order and acceptance checklist are maintained in [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md). Flight result comparison and agency quote policy are specified in [`docs/RESULTS_AND_PRICING.md`](docs/RESULTS_AND_PRICING.md). This document remains the authoritative architecture and long-term scope.
 
-Status: V0 works end to end (English, user validated). V1 now includes Jev, deterministic portal/IATA resolution, an aiNad-owned persistent Playwright session, open-portal execution and a live user-validated Alhind search flow with structured fare extraction. Session follow-up memory and the FlyCreative search adapter are next. Development is on macOS; Windows 11 is the primary deployment target and is **not validated**. Windows 10 needs a separate compatibility investigation. The original research is preserved here; sequencing changes do not reduce the long-term vision.
+Status: V0 works end to end (English, user validated). V1 now includes Jev, deterministic portal/IATA resolution, session follow-up memory, an aiNad-owned persistent Playwright session, open-portal execution and a live user-validated Alhind search flow with structured fare extraction. Live validation of contextual voice follow-ups is pending; the normalized offer contract and FlyCreative search adapter are next. Development is on macOS; Windows 11 is the primary deployment target and is **not validated**. Windows 10 needs a separate compatibility investigation. The original research is preserved here; sequencing changes do not reduce the long-term vision.
 
 ## Product and runtime boundaries
 
@@ -32,7 +32,7 @@ Acceptance: automated contract/controller/provider/worker/UI tests; English flow
 
 ## V1 — computer use / browser automation
 
-Use the completed research, not a new architecture research phase. The first Jev adapter uses OpenRouter because direct TypeSafe signups are paused. A future direct TypeSafe adapter may use the official TypeScript SDK without changing the provider-neutral controller or contracts. Implement a Playwright browser driver with an isolated aiNad profile. First workflow: FlightSearchTask → portal → origin/destination/date → search → observe → structured flight results with source/provenance → UI.
+Use the completed research, not a new architecture research phase. The first Jev adapter uses OpenRouter because direct TypeSafe signups are paused. A future direct TypeSafe adapter may use the official TypeScript SDK without changing the provider-neutral controller or contracts. Implement a Playwright browser driver with an isolated aiNad profile where a portal permits DevTools Protocol control. FlyCreative explicitly terminates sessions when its public `jsNoDevTools.js` detects that connection (restriction code `P`), so its adapter must use an authorized non-CDP mechanism behind the same `AutomationDriver` contract. First workflow: FlightSearchTask → portal → origin/destination/date → search → observe → structured flight results with source/provenance → UI.
 
 ### Implemented V1 foundation
 

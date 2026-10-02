@@ -1,12 +1,23 @@
 import type {
   CommandContext,
+  FlightDraft,
   IntentParser,
   IntentResult,
+  LocationSchema,
   PortalReference,
 } from "@ainad/contracts";
+import type { z } from "zod";
 import { AIRPORTS, PORTALS } from "@ainad/core";
 
 type Match = { index: number; spoken: string; canonical: string };
+type Location = z.infer<typeof LocationSchema>;
+
+export interface KnownFlightMentions {
+  portal: PortalReference | null;
+  locations: Location[];
+  dateExpression: string | null;
+  timePreference: FlightDraft["timePreference"] | null;
+}
 
 function normalized(value: string) {
   return value.normalize("NFKC").toLocaleLowerCase("en");
@@ -60,11 +71,45 @@ function airportsIn(text: string): Match[] {
   return found.sort((a, b) => a.index - b.index);
 }
 
+export function extractKnownFlightMentions(text: string): KnownFlightMentions {
+  const airports = airportsIn(text);
+  const unique = airports.filter(
+    (airport, index) =>
+      airports.findIndex((item) => item.canonical === airport.canonical) ===
+      index,
+  );
+  const dateExpression =
+    /\b(?:tomorrow|today)\b/i.exec(text)?.[0] ??
+    /(നാളെ|ഇന്ന്)/u.exec(text)?.[0] ??
+    /\b\d{4}-\d{2}-\d{2}\b/.exec(text)?.[0] ??
+    null;
+  const timePreference = /\bmorning\b/i.test(text)
+    ? "morning"
+    : /\bafternoon\b/i.test(text)
+      ? "afternoon"
+      : /\bevening\b/i.test(text)
+        ? "evening"
+        : /\bnight\b/i.test(text)
+          ? "night"
+          : null;
+  return {
+    portal: portalIn(text),
+    locations: unique.map((airport) => ({
+      kind: "airport",
+      canonical: airport.canonical,
+      spoken: airport.spoken,
+    })),
+    dateExpression,
+    timePreference,
+  };
+}
+
 export function parseKnownIntent(
   text: string,
   defaultPortal: PortalReference | null = null,
 ): IntentResult | null {
-  const mentionedPortal = portalIn(text);
+  const mentions = extractKnownFlightMentions(text);
+  const mentionedPortal = mentions.portal;
   const portal = mentionedPortal ?? defaultPortal;
   const lower = normalized(text);
   if (mentionedPortal && /^(?:open|launch)\b/.test(lower.trim())) {
@@ -75,46 +120,21 @@ export function parseKnownIntent(
     };
   }
 
-  const airports = airportsIn(text);
-  const unique = airports.filter(
-    (airport, index) =>
-      airports.findIndex((item) => item.canonical === airport.canonical) ===
-      index,
-  );
-  const date =
-    /\b(?:tomorrow|today)\b/i.exec(text)?.[0] ??
-    /(നാളെ|ഇന്ന്)/u.exec(text)?.[0] ??
-    /\b\d{4}-\d{2}-\d{2}\b/.exec(text)?.[0] ??
-    null;
+  const date = mentions.dateExpression;
   const flightLike =
     /\b(?:search|find|check|flight|flights)\b/i.test(text) ||
     /(നോക്ക്|തിരയ)/u.test(text);
-  if (!flightLike || !portal || unique.length < 2 || !date) return null;
+  if (!flightLike || !portal || mentions.locations.length < 2 || !date)
+    return null;
 
-  const timePreference = /\bmorning\b/i.test(text)
-    ? "morning"
-    : /\bafternoon\b/i.test(text)
-      ? "afternoon"
-      : /\bevening\b/i.test(text)
-        ? "evening"
-        : /\bnight\b/i.test(text)
-          ? "night"
-          : "any";
+  const timePreference = mentions.timePreference ?? "any";
   return {
     status: "ready",
     task: {
       type: "flight_search",
       portal,
-      origin: {
-        kind: "airport",
-        canonical: unique[0].canonical,
-        spoken: unique[0].spoken,
-      },
-      destination: {
-        kind: "airport",
-        canonical: unique[1].canonical,
-        spoken: unique[1].spoken,
-      },
+      origin: mentions.locations[0],
+      destination: mentions.locations[1],
       dateExpression: date,
       departureDate: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
       timePreference,

@@ -96,6 +96,7 @@ export class CachedIntentParser implements IntentParser {
           transcript: normalizeTranscript(text),
           timezone: context.timezone,
           localDate: localDate(context),
+          conversation: context.conversation ?? null,
         }),
       )
       .digest("hex");

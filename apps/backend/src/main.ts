@@ -9,10 +9,14 @@ import {
   flightHandler,
   openPortalHandler,
   resolvePortalName,
+  InMemoryConversationMemory,
+  DEFAULT_PREFERRED_AIRLINES,
+  withFlightOfferSummary,
 } from "@ainad/core";
 import { OpenAIIntentParser } from "./openai";
 import { KnownFirstIntentParser } from "./deterministic-intent";
 import { CachedIntentParser } from "./intent-cache";
+import { ContextualIntentParser } from "./contextual-intent";
 import { PythonSpeech } from "./speech";
 import { BrowserSession } from "./browser-session";
 import { BrowserTaskRunner } from "./browser-runner";
@@ -45,18 +49,28 @@ const defaultPortal = {
   id: defaultPortalDefinition.id,
   spoken: defaultPortalDefinition.name,
 };
+const preferredAirlines = (
+  process.env.AINAD_PREFERRED_AIRLINES?.split(",") ?? [
+    ...DEFAULT_PREFERRED_AIRLINES,
+  ]
+)
+  .map((airline) => airline.trim())
+  .filter(Boolean);
 const controller = new Controller(
   speech,
-  new KnownFirstIntentParser(
-    new CachedIntentParser(
-      new OpenAIIntentParser(
-        process.env.OPENAI_API_KEY,
-        process.env.OPENAI_MODEL,
+  new ContextualIntentParser(
+    new KnownFirstIntentParser(
+      new CachedIntentParser(
+        new OpenAIIntentParser(
+          process.env.OPENAI_API_KEY,
+          process.env.OPENAI_MODEL,
+        ),
+        process.env.AINAD_INTENT_CACHE_PATH,
+        `${process.env.OPENAI_MODEL || "gpt-4o-mini"}:intent-v3:schema-v1`,
       ),
-      process.env.AINAD_INTENT_CACHE_PATH,
-      `${process.env.OPENAI_MODEL || "gpt-4o-mini"}:intent-v2:schema-v1`,
+      defaultPortal,
     ),
-    defaultPortal,
+    new InMemoryConversationMemory(),
   ),
   {
     now: () => new Date(),
@@ -105,7 +119,13 @@ function startAutomationIfReady() {
     },
     completed: (actions, resultSet) => {
       automationDiagnostic("completed", task.type, actions);
-      controller.automationCompleted(task.id, actions, resultSet);
+      controller.automationCompleted(
+        task.id,
+        actions,
+        resultSet
+          ? withFlightOfferSummary(resultSet, preferredAirlines)
+          : resultSet,
+      );
     },
     failed: (message, actions) => {
       automationDiagnostic("failed", task.type, actions);

@@ -270,6 +270,62 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
               <strong>Flights</strong>
               <span>{state.automation.resultSet.results.length}</span>
             </div>
+            {state.automation.resultSet.summary?.lowestOverall && (
+              <article className="result-highlight">
+                <div>
+                  <small>Best available</small>
+                  <strong>
+                    {state.automation.resultSet.summary.lowestOverall.airline}
+                  </strong>
+                </div>
+                <div>
+                  <strong>
+                    {state.automation.resultSet.summary.lowestOverall.departure}{" "}
+                    → {state.automation.resultSet.summary.lowestOverall.arrival}
+                  </strong>
+                  <small>
+                    {state.automation.resultSet.summary.lowestOverall.portalId}
+                  </small>
+                </div>
+                <b>
+                  {state.automation.resultSet.summary.lowestOverall.currency}{" "}
+                  {state.automation.resultSet.summary.lowestOverall.price.toLocaleString()}
+                </b>
+              </article>
+            )}
+            {state.automation.resultSet.summary?.lowestByPreferredAirline.map(
+              ({ airline, offer }) => (
+                <article
+                  className="result-preferred"
+                  key={`preferred-${airline}`}
+                >
+                  <div>
+                    <small>Preferred airline</small>
+                    <strong>{airline}</strong>
+                  </div>
+                  <div>
+                    <strong>
+                      {offer.departure} → {offer.arrival}
+                    </strong>
+                    <small>{offer.portalId}</small>
+                  </div>
+                  <b>
+                    {offer.currency} {offer.price.toLocaleString()}
+                  </b>
+                </article>
+              ),
+            )}
+            {state.automation.resultSet.summary?.warnings.map((warning) => (
+              <p className="empty-results" key={warning}>
+                {warning}
+              </p>
+            ))}
+            {state.automation.resultSet.results.length > 0 &&
+              state.automation.resultSet.summary && (
+                <div className="results-head results-head--all">
+                  <strong>All extracted fares</strong>
+                </div>
+              )}
             {state.automation.resultSet.results.length ? (
               state.automation.resultSet.results.map((result, index) => (
                 <article key={`${result.flightNumber}-${index}`}>

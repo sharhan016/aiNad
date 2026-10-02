@@ -1,10 +1,12 @@
 import {
+  FlightSearchTaskSchema,
   FlightResultSchema,
   type AutomationDriver,
   type FlightResultSet,
   type Observation,
   type TaskEnvelope,
 } from "@ainad/contracts";
+import { normalizeFlightOffers } from "@ainad/core";
 import { AutomationStepController, DecisionGate, SafeError } from "@ainad/core";
 import type { Page } from "playwright";
 import {
@@ -299,12 +301,23 @@ export class BrowserTaskRunner {
           "invalid_results",
           "Alhind result provenance is unavailable.",
         );
+      const flightTask = FlightSearchTaskSchema.safeParse(task.payload);
+      if (!flightTask.success || !flightTask.data.portal)
+        throw new SafeError(
+          "invalid_results",
+          "Flight result task provenance is unavailable.",
+        );
+      const observedAt = observation.capturedAt;
       return {
         kind: "completed",
         resultSet: {
-          results: parsed.data,
+          results: normalizeFlightOffers(parsed.data, flightTask.data, {
+            portalId: flightTask.data.portal.id,
+            sourceUrl,
+            observedAt,
+          }),
           sourceUrl,
-          observedAt: observation.capturedAt,
+          observedAt,
         },
       };
     }
