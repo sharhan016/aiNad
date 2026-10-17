@@ -320,6 +320,8 @@ export const RequestSchema = z
       "parse",
       "confirm",
       "resume_automation",
+      "provide_otp",
+      "cancel_otp_dialog",
       "cancel",
       "capture_error",
       "shutdown",

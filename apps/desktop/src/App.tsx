@@ -54,6 +54,8 @@ function Mic() {
 
 export function App({ bridge = desktop }: { bridge?: Bridge }) {
   const [state, setState] = useState<Snapshot>(initial);
+  const [otp, setOtp] = useState("");
+  useEffect(() => { setOtp(""); }, [state.task?.id, state.stage]);
   const [language, setLanguage] = useState<Language>("auto");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -231,6 +233,13 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
           )}
         </div>
         <p className="message">{error || state.message}</p>
+        {state.stage === "waiting_for_user" && state.automation.portalId === "flycreative" && /OTP/.test(state.message) && !/submitted/.test(state.message) && (
+          <div aria-label="FlyCreative OTP entry">
+            <label>One-time code <input aria-label="One-time code" type="password" autoComplete="one-time-code" maxLength={4} value={otp} onChange={event => setOtp(event.target.value)} /></label>
+            <button disabled={pending || !/^[A-Za-z0-9]{4}$/.test(otp)} onClick={() => { const code = otp; setOtp(""); void run(() => bridge.provideOtp(state.task!.id, code, false)); }}>Fill OTP only</button>
+            <button disabled={pending || !/^[A-Za-z0-9]{4}$/.test(otp)} onClick={() => { const code = otp; setOtp(""); void run(() => bridge.provideOtp(state.task!.id, code, true)); }}>Verify OTP</button>
+          </div>
+        )}
         {state.originalTranscript && (
           <blockquote>{state.originalTranscript}</blockquote>
         )}

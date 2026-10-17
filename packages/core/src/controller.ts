@@ -21,6 +21,7 @@ export class SafeError extends Error {
 export class Controller {
   private abort = new AbortController();
   private epoch = 0;
+  private sensitiveTaskId?: string;
   state: Snapshot;
   constructor(
     private stt: SpeechToText,
@@ -58,6 +59,7 @@ export class Controller {
     this.changed(structuredClone(this.state));
   }
   private invalidate() {
+    this.sensitiveTaskId = undefined;
     this.abort.abort();
     this.abort = new AbortController();
     this.epoch++;
@@ -98,6 +100,37 @@ export class Controller {
       this.publish("idle", "Ready when you are.");
     } catch (e) {
       this.failed(e, epoch);
+    }
+  }
+  get isSensitiveRecording() { return !!this.sensitiveTaskId; }
+  beginSensitiveInput(language: Language) {
+    if (!this.state.speech || this.state.stage !== "waiting_for_user" || !this.state.task)
+      throw new SafeError("not_ready", "Wait for the OTP prompt before recording a code.");
+    this.abort.abort(); this.abort = new AbortController(); this.epoch++;
+    this.sensitiveTaskId = this.state.task.id;
+    this.state = { ...this.state, language };
+    this.publish("recording", "Listening for the one-time code… release when finished.");
+  }
+  abortSensitiveInput() {
+    this.abort.abort(); this.abort = new AbortController(); this.epoch++;
+    this.sensitiveTaskId = undefined;
+    this.publish("waiting_for_user", "Code recording stopped. Hold to talk again, or enter the OTP in Chrome.");
+  }
+  async transcribeSensitiveInput(audioPath: string, consume: (taskId: string, text: string) => void) {
+    const taskId = this.sensitiveTaskId, epoch = this.epoch;
+    if (!taskId || this.state.stage !== "recording") throw new SafeError("not_recording", "No OTP recording is active.");
+    this.publish("transcribing", "Recognizing the one-time code locally…");
+    try {
+      const result = await this.stt.transcribe(audioPath, this.state.language, this.abort.signal);
+      if (epoch !== this.epoch || this.state.task?.id !== taskId) return;
+      this.sensitiveTaskId = undefined;
+      if (this.state.automation.status !== "waiting_for_user") return;
+      this.publish("waiting_for_user", "One-time code received. Sending it to the waiting FlyCreative task…");
+      consume(taskId, result.text);
+    } catch {
+      if (epoch !== this.epoch || this.state.task?.id !== taskId) return;
+      this.sensitiveTaskId = undefined;
+      this.publish("waiting_for_user", "Could not use that code. Please hold to talk and say exactly four digits again.");
     }
   }
   begin(language: Language) {
@@ -328,7 +361,11 @@ export class Controller {
         ? resultSet.summary?.lowestOverall
           ? `Best available: ${resultSet.summary.lowestOverall.airline} · ${resultSet.summary.lowestOverall.currency} ${resultSet.summary.lowestOverall.price.toLocaleString("en-IN")}. ${resultSet.results.length} fare${resultSet.results.length === 1 ? "" : "s"} found.`
           : `Found ${resultSet.results.length} flight result${resultSet.results.length === 1 ? "" : "s"}.`
-        : "Portal opened. No search was executed.",
+        : actions.includes("flycreative-otp-cancelled")
+          ? "OTP entered and Cancel verified. Test complete; no OTP was submitted and no flight search was run."
+          : actions.includes("flycreative-authenticated")
+          ? "FlyCreative authentication confirmed in ordinary Chrome. No flight search was executed."
+          : "Portal opened. No search was executed.",
     );
     return true;
   }

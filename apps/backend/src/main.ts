@@ -20,6 +20,7 @@ import { ContextualIntentParser } from "./contextual-intent";
 import { PythonSpeech } from "./speech";
 import { BrowserSession } from "./browser-session";
 import { BrowserTaskRunner } from "./browser-runner";
+import { PortalTaskRunner } from "./task-runner";
 try {
   process.loadEnvFile(path.join(process.cwd(), ".env"));
 } catch {
@@ -81,9 +82,9 @@ const controller = new Controller(
   (snapshot) => write({ v: 1, event: "state", snapshot }),
   !!process.env.OPENAI_API_KEY,
 );
-const browser = new BrowserTaskRunner(
+const browser = new PortalTaskRunner(new BrowserTaskRunner(
   new BrowserSession(process.env.AINAD_BROWSER_PROFILE_DIR),
-);
+));
 function automationDiagnostic(
   status: "running" | "waiting" | "completed" | "failed",
   taskType: string,
@@ -157,13 +158,21 @@ async function handle(request: Request) {
       case "snapshot":
         break;
       case "begin":
-        browser.cancel();
-        controller.begin(LanguageSchema.parse(request.params.language));
+        if (controller.state.task && browser.canRecordOtp(controller.state.task.id)) {
+          controller.beginSensitiveInput(LanguageSchema.parse(request.params.language));
+        } else {
+          browser.cancel();
+          controller.begin(LanguageSchema.parse(request.params.language));
+        }
         break;
       case "transcribe":
         audio = await ownedAudio(z.string().parse(request.params.audioPath));
-        await controller.transcribe(audio);
-        startAutomationIfReady();
+        if (controller.isSensitiveRecording) {
+          await controller.transcribeSensitiveInput(audio, (taskId, text) => browser.provideSpokenOtp(taskId, text));
+        } else {
+          await controller.transcribe(audio);
+          startAutomationIfReady();
+        }
         break;
       case "edit":
         browser.cancel();
@@ -180,6 +189,12 @@ async function handle(request: Request) {
         );
         startAutomationIfReady();
         break;
+      case "cancel_otp_dialog":
+        browser.cancelOtpDialog(z.string().parse(request.params.taskId));
+        break;
+      case "provide_otp":
+        browser.provideOtp(z.string().parse(request.params.taskId), z.string().regex(/^[A-Za-z0-9]{4}$/).parse(request.params.code), z.boolean().default(false).parse(request.params.submit));
+        break;
       case "resume_automation":
         browser.resume();
         break;
@@ -188,6 +203,7 @@ async function handle(request: Request) {
         controller.cancel();
         break;
       case "capture_error":
+        if (controller.isSensitiveRecording) { controller.abortSensitiveInput(); break; }
         browser.cancel();
         controller.captureError(z.string().parse(request.params.code));
         break;

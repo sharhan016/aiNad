@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "aiNad FlyCreative Auth POC",
+  "version": "0.2.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtX6sPs9v74kD2m3F26WS8WZyh9kOKBbkcypmNyTFCbQ6ccsQQCLJhf5ZOpSQ3rXMyuZ0XeuuGmYs6/Sk/BD5d5N9J2bJH/INBE0glgS7MJ07RsF2rMzaUTirlZ6lJ8vD6XpY+ebQ3KR1+EfFxEG9lBIBExrcA01d7YNQ+PUY8R20Z9Uw+5UXefgRF1obYdO3kd6jN1xhEUuxL/ygCAfXug2Y4TzjVUxrp9EE6ZR9rUn1YvL30NNhp+PRPlbXOgMVlzGUqNfnEEelv6frAtvguHopc5Pr7BvXbSBT8UTYXl0UCZOiAIN/rie7ww846vsr661PxpJVIGRDwvAPc1+VYQIDAQAB",
+  "description": "aiNad native messaging authentication test. No flight search.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://www.flycreative.in/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  }
+}

@@ -167,6 +167,23 @@ async fn confirm_task(host: State<'_, Host>, revision: u64) -> Result<Value, Str
 async fn resume_automation(host: State<'_, Host>) -> Result<Value, String> {
     host.backend.call("resume_automation", json!({})).await
 }
+#[tauri::command]
+async fn provide_otp(
+    host: State<'_, Host>,
+    task_id: String,
+    code: String,
+    submit: bool,
+) -> Result<Value, String> {
+    if code.len() != 4 || !code.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Enter the four-character OTP.".into());
+    }
+    host.backend
+        .call(
+            "provide_otp",
+            json!({"taskId":task_id,"code":code,"submit":submit}),
+        )
+        .await
+}
 fn cleanup_stale(root: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
@@ -240,6 +257,7 @@ fn main() {
             parse_task,
             confirm_task,
             resume_automation,
+            provide_otp,
             avatar::enter_companion_mode,
             avatar::restore_full_mode,
             avatar::start_avatar_drag,

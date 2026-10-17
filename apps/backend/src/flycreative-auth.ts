@@ -1,0 +1,202 @@
+import { normalizeSpokenOtp } from "./spoken-otp";
+import { readCaptcha } from "./captcha-ocr";
+import net, { type Socket } from "node:net";
+import { mkdir, stat, chmod, unlink } from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import type { TaskEnvelope } from "@ainad/contracts";
+import { FlightSearchTaskSchema, OpenPortalTaskSchema } from "@ainad/contracts";
+import { SafeError } from "@ainad/core";
+import type { BrowserRunCallbacks } from "./browser-runner";
+
+export const bridgeDirectory = () => path.join("/tmp", `ainad-flycreative-${process.getuid?.() ?? "user"}`);
+export const bridgeSocket = () => path.join(bridgeDirectory(), "bridge.sock");
+const messages = {
+  otp_cancel_failed: "OTP Cancel did not dismiss the popup. No OTP verification was submitted; review Chrome.",
+  otp_cancelled_test: "OTP test code filled and Cancel verified: the OTP popup is no longer visible. OTP Submit was not clicked.",
+  waiting_otp: "FlyCreative requires a four-character OTP. Enter the code in aiNad or directly in Chrome. No code is stored or logged.",
+  otp_filled: "OTP filled in FlyCreative. It has not been submitted.",
+  otp_submitted: "OTP submitted once. Waiting for verified FlyCreative authentication.",
+  captcha_filled_test: "CAPTCHA OCR test filled the field. Login submission is disabled; recognition is not validated by FlyCreative.",
+  captcha_ocr_failed: "CAPTCHA OCR test could not read or fill this image. No login was submitted.",
+  waiting_captcha: "Complete FlyCreative's CAPTCHA in ordinary Chrome, then choose Resume in aiNad. No search will run.",
+  waiting_verification: "Complete FlyCreative's manual verification in ordinary Chrome. aiNad is watching for sign-in confirmation.",
+  submitted: "FlyCreative login submitted. Waiting for a verified signed-in state; no search will run.",
+  authenticated: "FlyCreative authentication confirmed in ordinary Chrome. No flight search was executed.",
+  unknown: "FlyCreative authentication is unverified. Review the Chrome tab; no login fields or positive signed-in marker were found.",
+  error: "FlyCreative authentication failed or the page changed. Review Chrome and start a new task; no automatic retry was attempted.",
+} as const;
+export type AuthStatus = keyof typeof messages | "login_required";
+
+/** Same-user Unix socket, accessible only through the allowlisted native host.
+ * No HTTP listener, browser storage, or credential logging. One active task. */
+export class FlyCreativeAuthRunner {
+  private server?: net.Server;
+  private peer?: Socket;
+  private starting?: Promise<void>;
+  private current?: { id: string; taskId: string; otpSubmitted?: boolean; cancelAfterOtp?: boolean; callbacks: BrowserRunCallbacks; credentialsSent: boolean; ocrStarted?: boolean; timer: NodeJS.Timeout };
+  private lastStatus?: AuthStatus;
+  constructor(private readonly environment: NodeJS.ProcessEnv = process.env,
+    private readonly diagnostic: (status: string) => void = status => process.stderr.write(JSON.stringify({ name: "flycreative_auth", status }) + "\n")) {}
+
+  async listen() {
+    if (this.starting) return this.starting;
+    this.starting = this.open();
+    return this.starting;
+  }
+  private async open() {
+    await mkdir(bridgeDirectory(), { recursive: true, mode: 0o700 });
+    const info = await stat(bridgeDirectory());
+    if (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) throw new Error("Unsafe bridge directory");
+    // Never remove a socket belonging to a live aiNad process.
+    await new Promise<void>((resolve, reject) => {
+      const probe = net.connect(bridgeSocket());
+      probe.once("connect", () => { probe.destroy(); reject(new Error("FlyCreative bridge already running")); });
+      probe.once("error", error => {
+        if (["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "")) resolve(); else reject(error);
+      });
+    });
+    await unlink(bridgeSocket()).catch(error => { if (error.code !== "ENOENT") throw error; });
+    this.server = net.createServer(peer => {
+      peer.setEncoding("utf8");
+      let accepted = false;
+      const handshakeTimeout = setTimeout(() => { if (!accepted) peer.destroy(); }, 5000);
+      let buffer = "";
+      peer.on("data", chunk => {
+        buffer += chunk;
+        if (buffer.length > 200000) { peer.destroy(); return; }
+        let split;
+        while ((split = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, split); buffer = buffer.slice(split + 1);
+          try {
+            const message = JSON.parse(line);
+            if (!accepted) {
+              if (message.hello !== "ainad-flycreative-v1" || (this.peer && !this.peer.destroyed)) { peer.destroy(); return; }
+              accepted = true; clearTimeout(handshakeTimeout); this.peer = peer;
+              this.diagnostic("extension_connected");
+              if (this.current) this.sendStart(this.current.id);
+            } else this.receive(message);
+          } catch { peer.destroy(); }
+        }
+      });
+      peer.on("error", () => {});
+      peer.on("close", () => {
+        clearTimeout(handshakeTimeout);
+        if (this.peer !== peer) return;
+        this.peer = undefined;
+        if (this.current) this.finish(false, "Chrome extension disconnected. Restart the FlyCreative task after reconnecting.");
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      this.server!.once("error", reject);
+      this.server!.listen(bridgeSocket(), () => resolve());
+    });
+    await chmod(bridgeSocket(), 0o600);
+  }
+
+  start(task: TaskEnvelope, callbacks: BrowserRunCallbacks) {
+    this.cancel();
+    if (task.status !== "confirmed") throw new SafeError("automation_confirmation", "Confirm the FlyCreative task first.");
+    const payload = task.type === "open_portal" ? OpenPortalTaskSchema.safeParse(task.payload) : FlightSearchTaskSchema.safeParse(task.payload);
+    if (!payload.success || payload.data.portal?.id !== "flycreative") throw new SafeError("invalid_task", "Invalid FlyCreative task.");
+    const id = randomUUID();
+    this.current = { id, taskId: task.id, callbacks, credentialsSent: false, timer: setTimeout(() => this.finish(false, "FlyCreative authentication timed out. No further login action will run."), 300_000) };
+    callbacks.running([]);
+    void this.listen().then(() => {
+      if (this.current?.id !== id) return;
+      if (this.peer) this.sendStart(id);
+      else callbacks.waiting("Connect the aiNad FlyCreative extension in ordinary Chrome. aiNad will start authentication when it connects.", []);
+    }).catch(() => { if (this.current?.id === id) this.finish(false, "FlyCreative native bridge unavailable. Another aiNad instance may already own it."); });
+  }
+
+  private send(message: unknown) { this.peer?.write(JSON.stringify(message) + "\n"); }
+  private sendStart(id: string) { this.send({ command: "authenticate", id, autoCaptcha: this.environment.AINAD_FLYCREATIVE_AUTO_CAPTCHA === "true", otpAction: this.environment.AINAD_FLYCREATIVE_OTP_ACTION || "fill", visualPauseMs: this.environment.AINAD_FLYCREATIVE_VISUAL_TEST === "1" ? 2500 : 0, loginOtpCancelTest: this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST === "1", otpFillOnly: this.environment.AINAD_FLYCREATIVE_OTP_FILL_ONLY === "1", observeOnly: this.environment.AINAD_FLYCREATIVE_OTP_INSPECT === "1", captchaTestOnly: this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1", fillCredentials: this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST_FILL_CREDENTIALS === "1" }); }
+  private receive(message: { id?: string; status?: AuthStatus | "captcha_image"; image?: string }) {
+    const run = this.current;
+    if (run && message.id === run.id && message.status === "captcha_image" && (this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1" || this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST === "1" || this.environment.AINAD_FLYCREATIVE_AUTO_CAPTCHA === "true")) {
+      if (run.ocrStarted || typeof message.image !== "string") return;
+      run.ocrStarted = true;
+      const image = message.image;
+      void readCaptcha(image).then(value => {
+        if (this.current === run) this.send({ command: "captcha_result", id: run.id, value, image });
+      }).catch(() => { if (this.current === run) run.callbacks.waiting(messages.captcha_ocr_failed, []); });
+      return;
+    }
+    if (message.status === "captcha_image") return;
+    if (!run || message.id !== run.id || !message.status || !(message.status === "login_required" || Object.hasOwn(messages, message.status))) return;
+    if (this.lastStatus !== message.status) { this.diagnostic(message.status); this.lastStatus = message.status; }
+    if (message.status === "login_required") {
+      if (this.environment.AINAD_FLYCREATIVE_OTP_INSPECT === "1" || this.environment.AINAD_FLYCREATIVE_OTP_FILL_ONLY === "1") return;
+      if (this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1" && this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST_FILL_CREDENTIALS !== "1") return;
+      if (run.credentialsSent) return;
+      const username = this.environment.FLYCREATIVE_PORTAL_USERNAME;
+      const password = this.environment.FLYCREATIVE_PORTAL_PASSWORD;
+      if (!username || !password) { this.finish(false, "Configure FLYCREATIVE_PORTAL_USERNAME and FLYCREATIVE_PORTAL_PASSWORD in aiNad's backend environment."); return; }
+      run.credentialsSent = true;
+      this.send({ command: "credentials", id: run.id, username, password });
+    } else if (message.status === "waiting_otp" && this.environment.AINAD_FLYCREATIVE_OTP_ACTION === "cancel") {
+      run.callbacks.waiting("FlyCreative requires a four-character OTP. Hold Companion and say four digits. Test action: fill the code, then Cancel. OTP Submit is disabled.", []);
+    } else if (message.status === "otp_filled" && run.cancelAfterOtp) {
+      run.callbacks.waiting("OTP filled. Cancelling the dialog for this configured test; no OTP submission…", []);
+      this.send({ command: "cancel_otp", id: run.id });
+    } else if (message.status === "otp_cancelled_test" && run.cancelAfterOtp) {
+      this.cancel();
+      run.callbacks.completed(["flycreative-otp-cancelled"], null);
+    } else if (message.status === "authenticated") {
+      this.finish(true, messages.authenticated);
+    } else if ((message.status === "error" || message.status === "otp_cancel_failed")) {
+      this.finish(false, messages[message.status]);
+    } else {
+      run.callbacks.waiting(messages[message.status], []);
+    }
+  }
+  canRecordOtp(taskId: string) {
+    return this.current?.taskId === taskId && !this.current.otpSubmitted && ["submitted", "waiting_verification", "waiting_otp", "otp_filled"].includes(this.lastStatus ?? "");
+  }
+  isWaitingForOtp(taskId: string) {
+    return this.current?.taskId === taskId && !this.current.otpSubmitted && ["waiting_otp", "otp_filled"].includes(this.lastStatus ?? "");
+  }
+  provideSpokenOtp(taskId: string, text: string) {
+    const action = this.environment.AINAD_FLYCREATIVE_OTP_ACTION || "fill";
+    if (!["cancel", "fill", "submit"].includes(action)) throw new SafeError("otp_config", "Invalid OTP action configuration.");
+    if (!this.isWaitingForOtp(taskId)) throw new SafeError("otp_not_waiting", "No matching task is waiting for an OTP.");
+    const code = normalizeSpokenOtp(text);
+    this.current!.cancelAfterOtp = action === "cancel";
+    this.provideOtp(taskId, code, action === "submit");
+  }
+  provideOtp(taskId: string, code: string, submit: boolean) {
+    const run = this.current;
+    if (!run || run.taskId !== taskId || !["waiting_otp", "otp_filled"].includes(this.lastStatus ?? "") || run.otpSubmitted || this.environment.AINAD_FLYCREATIVE_OTP_INSPECT === "1" || this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1")
+      throw new SafeError("otp_not_waiting", "No matching FlyCreative task is waiting for an OTP.");
+    if (submit && this.environment.AINAD_FLYCREATIVE_OTP_ACTION === "cancel") throw new SafeError("otp_submit_disabled", "OTP submission is disabled in Cancel test mode.");
+    if (submit && this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST === "1") throw new SafeError("otp_submit_disabled", "OTP submission is disabled for this flow.");
+    if (submit && this.environment.AINAD_FLYCREATIVE_OTP_FILL_ONLY === "1") throw new SafeError("otp_fill_only", "OTP submission is disabled for this test.");
+    if (!/^[A-Za-z0-9]{4}$/.test(code)) throw new SafeError("invalid_otp", "Enter the four-character OTP.");
+    if (submit) run.otpSubmitted = true;
+    this.send({ command: "provide_otp", id: run.id, code, submit });
+  }
+  cancelOtpDialog(taskId: string) {
+    const run = this.current;
+    if (!run || run.taskId !== taskId || this.lastStatus !== "otp_filled" || (this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST !== "1" && this.environment.AINAD_FLYCREATIVE_OTP_ACTION !== "cancel")) throw new SafeError("otp_not_waiting", "No test OTP dialog is ready to cancel.");
+    this.send({ command: "cancel_otp", id: run.id });
+  }
+  resume() { if (this.current && this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST !== "1") this.send({ command: "resume", id: this.current.id }); }
+  cancel() {
+    if (this.current) { clearTimeout(this.current.timer); this.send({ command: "cancel", id: this.current.id }); }
+    this.current = undefined; this.lastStatus = undefined;
+  }
+  private finish(success: boolean, message: string) {
+    const run = this.current;
+    if (!run) return;
+    this.cancel();
+    if (success) run.callbacks.completed(["flycreative-authenticated"], null);
+    else run.callbacks.failed(message, []);
+  }
+  async close() {
+    this.cancel(); this.peer?.destroy();
+    if (this.server?.listening) {
+      await new Promise<void>(resolve => this.server!.close(() => resolve()));
+      await unlink(bridgeSocket()).catch(() => {});
+    }
+  }
+}

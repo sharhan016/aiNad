@@ -117,6 +117,9 @@ export function CompanionFeedback({
           <strong>One detail needed</strong>
           <p>{snapshot.message}</p>
           <small>Hold the avatar to answer.</small>
+          <button type="button" className="secondary" onClick={onOpenDetails}>
+            Open details
+          </button>
         </>
       )}
 

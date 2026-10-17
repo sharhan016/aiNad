@@ -82,6 +82,9 @@ export function extractKnownFlightMentions(text: string): KnownFlightMentions {
     /\b(?:tomorrow|today)\b/i.exec(text)?.[0] ??
     /(നാളെ|ഇന്ന്)/u.exec(text)?.[0] ??
     /\b\d{4}-\d{2}-\d{2}\b/.exec(text)?.[0] ??
+    /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)(?:\s+\d{4})?\b/i.exec(
+      text,
+    )?.[0] ??
     null;
   const timePreference = /\bmorning\b/i.test(text)
     ? "morning"
@@ -124,6 +127,25 @@ export function parseKnownIntent(
   const flightLike =
     /\b(?:search|find|check|flight|flights)\b/i.test(text) ||
     /(നോക്ക്|തിരയ)/u.test(text);
+  // A named but unsupported portal must never silently use the default.
+  const unknownPortal =
+    !mentionedPortal &&
+    /\b(?:on|using|via)\s+([a-z][a-z -]*)[.!?]*$/i.exec(text)?.[1]?.trim();
+  if (flightLike && mentions.locations.length >= 2 && unknownPortal) {
+    return {
+      status: "clarification",
+      task: {
+        type: "flight_search",
+        portal: null,
+        origin: mentions.locations[0],
+        destination: mentions.locations[1],
+        dateExpression: date,
+        departureDate: null,
+        timePreference: mentions.timePreference ?? "any",
+      },
+      message: `I heard “${unknownPortal}”. Which portal should I use: Alhind or FlyCreative?`,
+    };
+  }
   if (!flightLike || !portal || mentions.locations.length < 2 || !date)
     return null;
 

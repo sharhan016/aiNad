@@ -41,6 +41,30 @@ export function resolveDate(
     return date.toISOString().slice(0, 10);
   }
   if (text && isDate(text)) return text;
+  const named =
+    text &&
+    /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+(\d{4}))?$/.exec(
+      text,
+    );
+  if (named) {
+    const months = [
+      "january",
+      "february",
+      "march",
+      "april",
+      "may",
+      "june",
+      "july",
+      "august",
+      "september",
+      "october",
+      "november",
+      "december",
+    ];
+    const year = named[3] ?? localDate(context).slice(0, 4);
+    const date = `${year}-${String(months.indexOf(named[2]) + 1).padStart(2, "0")}-${named[1].padStart(2, "0")}`;
+    return isDate(date) ? date : null;
+  }
   return proposed && isDate(proposed) ? proposed : null;
 }
 export const flightHandler: TaskHandler = {

@@ -1,0 +1,17 @@
+import { readFileSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+if (process.platform !== 'darwin') throw new Error('This isolated native-host installer currently supports macOS only.');
+const root = path.dirname(fileURLToPath(import.meta.url));
+const manifest = JSON.parse(readFileSync(path.join(root, 'extension/manifest.json'), 'utf8'));
+const id = [...createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex').slice(0, 32)].map(c => String.fromCharCode(97 + parseInt(c, 16))).join('');
+const launcher = path.join(root, 'native-host-launcher');
+const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+writeFileSync(launcher, '#!/bin/sh\nexec ' + quote(process.execPath) + ' ' + quote(path.join(root, 'native-host.mjs')) + '\n', { mode: 0o700 });
+chmodSync(launcher, 0o700);
+const directory = path.join(homedir(), 'Library/Application Support/Google/Chrome/NativeMessagingHosts');
+mkdirSync(directory, { recursive: true });
+writeFileSync(path.join(directory, 'org.ainad.flycreative.json'), JSON.stringify({ name: 'org.ainad.flycreative', description: 'aiNad isolated FlyCreative authentication bridge', path: launcher, type: 'stdio', allowed_origins: [`chrome-extension://${id}/`] }, null, 2), { mode: 0o600 });
+console.log(JSON.stringify({ installed: true, extensionId: id }));

@@ -68,6 +68,7 @@ function createBridge(snapshot = base) {
     parse: vi.fn(),
     confirm: vi.fn(),
     resumeAutomation: vi.fn(),
+    provideOtp: vi.fn(),
     enterCompanionMode: vi.fn(),
     restoreFullMode: vi.fn(),
     startAvatarDrag: vi.fn(),
@@ -185,4 +186,20 @@ it("does not expose Resume as a normal workflow control", async () => {
     (await screen.findAllByText("Waiting for you")).length,
   ).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: /Resume/i })).toBeNull();
+});
+
+it("sends an OTP through the dedicated bridge and clears the input without changing the transcript", async () => {
+  const waiting = structuredClone(base);
+  waiting.stage = 'waiting_for_user';
+  waiting.automation.portalId = 'flycreative';
+  waiting.message = 'FlyCreative requires a four-character OTP.';
+  const bridge = createBridge(waiting).value;
+  render(<App bridge={bridge} />);
+  const input = await screen.findByLabelText('One-time code');
+  fireEvent.change(input, { target: { value: 'A1B2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Fill OTP only' }));
+  await waitFor(() => expect(bridge.provideOtp).toHaveBeenCalledWith(waiting.task!.id, 'A1B2', false));
+  expect((input as HTMLInputElement).value).toBe('');
+  expect(bridge.edit).not.toHaveBeenCalled();
+  expect(bridge.parse).not.toHaveBeenCalled();
 });

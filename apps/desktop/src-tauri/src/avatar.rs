@@ -5,7 +5,9 @@ const MAIN_LABEL: &str = "main";
 const EDGE_MARGIN: i32 = 20;
 const AVATAR_WIDTH: f64 = 240.0;
 const AVATAR_HEIGHT: f64 = 360.0;
-const AVATAR_WITH_FEEDBACK_HEIGHT: f64 = 480.0;
+const AVATAR_WITH_FEEDBACK_WIDTH: f64 = 340.0;
+// Total expanded window height. Smaller values place the character lower.
+const AVATAR_WITH_FEEDBACK_HEIGHT: f64 = 440.0;
 
 fn position(app: &AppHandle) -> Result<(), String> {
     let window = app
@@ -17,15 +19,20 @@ fn position(app: &AppHandle) -> Result<(), String> {
         .or_else(|| window.current_monitor().ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten());
     if let Some(monitor) = monitor {
-        let monitor_position = monitor.position();
-        let monitor_size = monitor.size();
+        let work_area = monitor.work_area();
+        let monitor_position = &work_area.position;
+        let monitor_size = &work_area.size;
+        let margin = (EDGE_MARGIN as f64 * monitor.scale_factor()).round() as i32;
         let window_size = window.outer_size().map_err(|error| error.to_string())?;
         let x = monitor_position.x + monitor_size.width.saturating_sub(window_size.width) as i32
-            - EDGE_MARGIN;
+            - margin;
         let y = monitor_position.y + monitor_size.height.saturating_sub(window_size.height) as i32
-            - EDGE_MARGIN;
+            - margin;
         window
-            .set_position(PhysicalPosition::new(x, y))
+            .set_position(PhysicalPosition::new(
+                x.max(monitor_position.x),
+                y.max(monitor_position.y),
+            ))
             .map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -96,17 +103,45 @@ pub fn set_avatar_feedback_visible(app: AppHandle, visible: bool) -> Result<(), 
     let avatar = app
         .get_webview_window(LABEL)
         .ok_or_else(|| "Avatar window unavailable".to_string())?;
+    // Feedback changes must not reset a user-dragged avatar to the corner.
+    let previous_position = avatar.outer_position().map_err(|error| error.to_string())?;
+    let previous_size = avatar.outer_size().map_err(|error| error.to_string())?;
+    let target = LogicalSize::new(
+        if visible {
+            AVATAR_WITH_FEEDBACK_WIDTH
+        } else {
+            AVATAR_WIDTH
+        },
+        if visible {
+            AVATAR_WITH_FEEDBACK_HEIGHT
+        } else {
+            AVATAR_HEIGHT
+        },
+    );
+    // Native resize is queued: outer_size() can still report the old dimensions.
+    // Clamp using the requested size so expansion cannot extend behind the Dock.
+    let size = target.to_physical::<u32>(avatar.scale_factor().map_err(|error| error.to_string())?);
+    avatar.set_size(target).map_err(|error| error.to_string())?;
+    let mut x = previous_position.x + (previous_size.width as i32 - size.width as i32) / 2;
+    let mut y = previous_position.y;
+    if let Some(monitor) = avatar
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+    {
+        let area = monitor.work_area();
+        let margin = (EDGE_MARGIN as f64 * monitor.scale_factor()).round() as i32;
+        let min_x = area.position.x + margin;
+        let min_y = area.position.y + margin;
+        let max_x =
+            (area.position.x + area.size.width as i32 - size.width as i32 - margin).max(min_x);
+        let max_y =
+            (area.position.y + area.size.height as i32 - size.height as i32 - margin).max(min_y);
+        x = x.clamp(min_x, max_x);
+        y = y.clamp(min_y, max_y);
+    }
     avatar
-        .set_size(LogicalSize::new(
-            AVATAR_WIDTH,
-            if visible {
-                AVATAR_WITH_FEEDBACK_HEIGHT
-            } else {
-                AVATAR_HEIGHT
-            },
-        ))
-        .map_err(|error| error.to_string())?;
-    position(&app)
+        .set_position(PhysicalPosition::new(x, y))
+        .map_err(|error| error.to_string())
 }
 
 pub fn sync_with_main(app: &AppHandle) {
@@ -117,7 +152,6 @@ pub fn sync_with_main(app: &AppHandle) {
         return;
     };
     if main.is_minimized().unwrap_or(false) {
-        let _ = position(app);
         let _ = avatar.show();
     } else {
         let _ = avatar.hide();

@@ -268,3 +268,31 @@ describe("date resolution", () => {
     expect(resolveDate("someday", null, context)).toBeNull();
   });
 });
+
+it("keeps the active task and routes spoken OTP privately without the intent parser", async () => {
+  const { c, stt, parser, states } = setup();
+  await c.initialize(); c.edit('Search a flight'); await c.parse();
+  const task = c.state.task!, original = c.state.transcript;
+  c.automationWaiting(task.id, 'Enter OTP', []);
+  vi.mocked(stt.transcribe).mockResolvedValue({ text: 'five four three one', language: 'en', languageProbability: 1, durationSeconds: 2, inferenceMs: 1 });
+  vi.mocked(parser.parse).mockClear();
+  const consumer = vi.fn();
+  c.beginSensitiveInput('auto');
+  expect(c.state.task?.id).toBe(task.id);
+  await c.transcribeSensitiveInput('private-otp.wav', consumer);
+  expect(consumer).toHaveBeenCalledWith(task.id, 'five four three one');
+  expect(parser.parse).not.toHaveBeenCalled();
+  expect(c.state.transcript).toBe(original);
+  expect(JSON.stringify(states)).not.toContain('five four three one');
+});
+it("does not deliver a late OTP after cancellation", async () => {
+  const { c, stt } = setup();
+  await c.initialize(); c.edit('Search a flight'); await c.parse();
+  c.automationWaiting(c.state.task!.id, 'Enter OTP', []);
+  let finish!: (result: any) => void;
+  vi.mocked(stt.transcribe).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  c.beginSensitiveInput('auto');
+  const consumer = vi.fn(), pending = c.transcribeSensitiveInput('private.wav', consumer);
+  c.cancel(); finish({ text: '5431' }); await pending;
+  expect(consumer).not.toHaveBeenCalled();
+});

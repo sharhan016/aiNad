@@ -11,6 +11,7 @@ export interface Bridge {
   edit(text: string): Promise<Snapshot>;
   parse(): Promise<Snapshot>;
   confirm(revision: number): Promise<Snapshot>;
+  provideOtp(taskId: string, code: string, submit: boolean): Promise<Snapshot>;
   resumeAutomation(): Promise<Snapshot>;
   enterCompanionMode(): Promise<void>;
   restoreFullMode(): Promise<void>;
@@ -32,6 +33,7 @@ export const desktop: Bridge = {
   edit: (text) => invoke("edit_transcript", { text }),
   parse: () => invoke("parse_task"),
   confirm: (revision) => invoke("confirm_task", { revision }),
+  provideOtp: (taskId, code, submit) => invoke("provide_otp", { taskId, code, submit }),
   resumeAutomation: () => invoke("resume_automation"),
   enterCompanionMode: () => invoke("enter_companion_mode"),
   restoreFullMode: () => invoke("restore_full_mode"),

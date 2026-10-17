@@ -136,6 +136,7 @@ export function AvatarApp() {
     <main
       className="avatar"
       data-state={state}
+      data-feedback={feedbackVisible ? "visible" : "hidden"}
       aria-label={`aiNad ${state}. Hold to talk or double-click to restore.`}
       title="Hold to talk · Double-click to restore aiNad"
       onPointerDown={(event) => {
