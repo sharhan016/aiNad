@@ -16,7 +16,7 @@ import {
   resolveDate,
   type ConversationMemory,
 } from "@ainad/core";
-import { extractKnownFlightMentions } from "./deterministic-intent";
+import { portalsIn, extractKnownFlightMentions } from "./deterministic-intent";
 
 type Location = z.infer<typeof LocationSchema>;
 type Provenance = Partial<Record<FlightMemoryField, FieldProvenance>>;
@@ -132,6 +132,8 @@ export class ContextualIntentParser implements IntentParser {
 
     if (mentions.portal) {
       draft.portal = mentions.portal;
+      const requested = portalsIn(text);
+      draft.portals = requested.length > 1 ? requested.map(p => p.id) : undefined;
       provenance.portal = "explicit";
       changed = true;
     }
@@ -165,6 +167,32 @@ export class ContextualIntentParser implements IntentParser {
       draft.timePreference = mentions.timePreference;
       provenance.timePreference = "explicit";
       changed = true;
+    }
+    // A spoken portal switch must not fall through to a provider that may
+    // silently inherit the previous portal when recognition missed the name.
+    const unrecognizedTarget =
+      !mentions.portal &&
+      !mentions.locations.length &&
+      !mentions.dateExpression &&
+      !mentions.timePreference &&
+      /\b(?:on|using|via|for)\s+([a-z][a-z -]*?)[.!?]*$/i
+        .exec(text)?.[1]
+        ?.trim();
+    if (
+      unrecognizedTarget &&
+      !/^(?:next|last|this|one|two|three|four|five|a |an |the |morning|afternoon|evening|night|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b/i.test(
+        unrecognizedTarget,
+      )
+    ) {
+      draft.portal = null;
+      return {
+        provenance: { ...provenance, portal: undefined },
+        result: {
+          status: "clarification",
+          task: draft,
+          message: `I heard “${unrecognizedTarget}”. Which portal should I use: Alhind or FlyCreative?`,
+        },
+      };
     }
     if (!changed) return null;
 

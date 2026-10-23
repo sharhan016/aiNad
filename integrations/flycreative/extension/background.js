@@ -1,4 +1,5 @@
 importScripts('flight-search.js');
+importScripts('alhind.js');
 const HOST = 'org.ainad.flycreative';
 const HOME = 'https://www.flycreative.in/b2bweb/info';
 let port, run, timer, busy = false;
@@ -17,12 +18,12 @@ function connect() {
   try {
     port = chrome.runtime.connectNative(HOST);
     connection = 'connecting';
-    port.onMessage.addListener(message => { void handle(message).catch(() => report('error')); });
+    port.onMessage.addListener(message => { void handle(message).catch(error => { if (typeof alhindRun !== 'undefined' && alhindRun?.id === message.id) alhindReport(alhindFailureStatus(error)); else if (run?.id === message.id) report('error'); }); });
     port.onDisconnect.addListener(() => {
       // Consume the native error without logging any messages or payloads.
       const unavailable = !!chrome.runtime.lastError;
       connection = unavailable ? 'native-host-unavailable' : 'disconnected';
-      port = undefined; clear();
+      port = undefined; clear(); if (typeof alhindClear === 'function') alhindClear();
     });
   } catch { connection = 'native-host-unavailable'; port = undefined; }
 }
@@ -191,6 +192,8 @@ async function submit(current) {
 }
 async function handle(message) {
   if (message.command === 'connected') { connection = 'connected'; return; }
+  if (message.command === 'alhind_authenticate') { alhindClear(); await alhindStart(message); return; }
+  if (typeof alhindRun !== 'undefined' && alhindRun?.id === message.id && message.command !== 'authenticate') { await alhindHandle(message); return; }
   if (message.command === 'authenticate') {
     clear();
     const current = { id: message.id, status: 'starting', filled: false, submitted: false, visualPauseMs: message.visualPauseMs === 2500 ? 2500 : 0, autoCaptcha: message.autoCaptcha === true, otpAction: message.otpAction, loginOtpCancelTest: message.loginOtpCancelTest === true, otpFillOnly: message.otpFillOnly === true, observeOnly: message.observeOnly === true, captchaTestOnly: message.captchaTestOnly === true, fillCredentials: message.fillCredentials === true };
@@ -329,8 +332,8 @@ async function searchFlight(current, task) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
   if (message.command === 'connect') connect();
-  if (message.command === 'resume' && run) void submit(run);
-  respond({ connection, status: run?.status || 'idle' });
+  if (message.command === 'resume') { if (typeof alhindRun !== 'undefined' && alhindRun) void alhindHandle({command:'resume',id:alhindRun.id}); if (run) void submit(run); }
+  respond({ connection, status: run?.status || (typeof alhindRun !== 'undefined' && alhindRun?.status) || 'idle' });
 });
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);

@@ -33,21 +33,44 @@ function phraseIndex(text: string, phrase: string): number {
   return source.indexOf(wanted);
 }
 
-function portalIn(text: string): PortalReference | null {
+export function portalsIn(text: string): PortalReference[] {
+  const found: PortalReference[] = [];
   for (const portal of PORTALS) {
     const choices = [portal.name, portal.id, ...portal.aliases].sort(
       (a, b) => b.length - a.length,
     );
     for (const alias of choices) {
-      const index = phraseIndex(text, alias);
-      if (index >= 0)
-        return {
+      // Treat spoken brand separators consistently with resolvePortalName().
+      // Keep character positions intact so the original spoken name is preserved.
+      const source = normalized(text).replace(/[._-]/g, " ");
+      const wanted = normalized(alias)
+        .replace(/[._-]+/g, " ")
+        .trim();
+      const pattern = wanted
+        .split(/\s+/)
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("\\s+");
+      const match = new RegExp(`(^|[^a-z])(${pattern})(?=$|[^a-z])`, "i").exec(
+        source,
+      );
+      if (match) {
+        const index = match.index + match[1].length;
+        const prefix = source.slice(0, index);
+        if (
+          /\b(?:not|except|excluding|instead of|rather than|(?:don.t|do not)\s+(?:use|check|search)(?:\s+on)?)\s*$/i.test(
+            prefix,
+          )
+        )
+          break;
+        found.push({
           id: portal.id,
-          spoken: text.slice(index, index + alias.length),
-        };
+          spoken: text.slice(index, index + match[2].length),
+        });
+        break;
+      }
     }
   }
-  return null;
+  return found;
 }
 
 function airportsIn(text: string): Match[] {
@@ -112,7 +135,7 @@ export function extractKnownFlightMentions(text: string): KnownFlightMentions {
           ? "night"
           : null;
   return {
-    portal: portalIn(text),
+    portal: portalsIn(text)[0] ?? null,
     locations: unique.map((airport) => ({
       kind: "airport",
       canonical: airport.canonical,
@@ -140,7 +163,12 @@ export function parseKnownIntent(
   }
 
   const date = mentions.dateExpression;
+  // A complete route/date/portal request is sufficient even when speech
+  // omits an imperative verb (e.g. “Calicut to Dubai, 26 October, on both…”).
+  const completeRouteRequest =
+    mentions.locations.length === 2 && !!date && !!mentionedPortal;
   const flightLike =
+    completeRouteRequest ||
     /\b(?:search|find|check|flight|flights)\b/i.test(text) ||
     /(നോക്ക്|തിരയ)/u.test(text);
   // A named but unsupported portal must never silently use the default.
@@ -171,6 +199,9 @@ export function parseKnownIntent(
     task: {
       type: "flight_search",
       portal,
+      ...(portalsIn(text).length > 1
+        ? { portals: portalsIn(text).map((p) => p.id) }
+        : {}),
       origin: mentions.locations[0],
       destination: mentions.locations[1],
       dateExpression: date,
@@ -193,6 +224,16 @@ export class KnownFirstIntentParser implements IntentParser {
     const known = parseKnownIntent(text, this.defaultPortal);
     if (known) return known;
     const result = await this.fallback.parse(text, context, signal);
+    const requested = portalsIn(text);
+    if (result.task?.type === "flight_search" && requested.length > 1)
+      return {
+        ...result,
+        task: {
+          ...result.task,
+          portal: requested[0],
+          portals: requested.map((p) => p.id),
+        },
+      };
     if (result.task?.type !== "flight_search" || result.task.portal)
       return result;
 

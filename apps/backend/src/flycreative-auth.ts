@@ -1,3 +1,4 @@
+import { parseAlhindExtensionResults, normalizeAlhindOtp } from "./alhind-extension";
 import { normalizeSpokenOtp } from "./spoken-otp";
 import { readCaptcha } from "./captcha-ocr";
 import { z } from "zod";
@@ -31,17 +32,23 @@ const messages = {
 export type AuthStatus = keyof typeof messages | "login_required";
 
 /** Same-user Unix socket, accessible only through the allowlisted native host.
- * No HTTP listener, browser storage, or credential logging. One active task. */
+ * No HTTP listener, browser storage, or credential logging. One active task per portal over a shared connection. */
 export class FlyCreativeAuthRunner {
+  private readonly children = new Set<FlyCreativeAuthRunner>();
+  fork() {
+    const child = new FlyCreativeAuthRunner(this.environment, this.diagnostic, this);
+    this.children.add(child); return child;
+  }
   private server?: net.Server;
   private peer?: Socket;
   private starting?: Promise<void>;
   private current?: { id: string; taskId: string; task: TaskEnvelope; searchStarted?: boolean; otpSubmitted?: boolean; cancelAfterOtp?: boolean; callbacks: BrowserRunCallbacks; credentialsSent: boolean; ocrStarted?: boolean; timer: NodeJS.Timeout };
   private lastStatus?: AuthStatus;
   constructor(private readonly environment: NodeJS.ProcessEnv = process.env,
-    private readonly diagnostic: (status: string) => void = status => process.stderr.write(JSON.stringify({ name: "flycreative_auth", status }) + "\n")) {}
+    private readonly diagnostic: (status: string) => void = status => process.stderr.write(JSON.stringify({ name: "flycreative_auth", status }) + "\n"), private readonly parent?: FlyCreativeAuthRunner) {}
 
-  async listen() {
+  async listen(): Promise<void> {
+    if (this.parent) return this.parent.listen();
     if (this.starting) return this.starting;
     this.starting = this.open();
     return this.starting;
@@ -77,6 +84,7 @@ export class FlyCreativeAuthRunner {
               accepted = true; clearTimeout(handshakeTimeout); this.peer = peer;
               this.diagnostic("extension_connected");
               if (this.current) this.sendStart(this.current.id);
+              for (const child of this.children) if (child.current) child.sendStart(child.current.id);
             } else this.receive(message);
           } catch { peer.destroy(); }
         }
@@ -87,6 +95,7 @@ export class FlyCreativeAuthRunner {
         if (this.peer !== peer) return;
         this.peer = undefined;
         if (this.current) this.finish(false, "Chrome extension disconnected. Restart the FlyCreative task after reconnecting.");
+        for (const child of this.children) child.finish(false, "Chrome extension disconnected. Restart this portal search after reconnecting.");
       });
     });
     await new Promise<void>((resolve, reject) => {
@@ -100,21 +109,26 @@ export class FlyCreativeAuthRunner {
     this.cancel();
     if (task.status !== "confirmed") throw new SafeError("automation_confirmation", "Confirm the FlyCreative task first.");
     const payload = task.type === "open_portal" ? OpenPortalTaskSchema.safeParse(task.payload) : FlightSearchTaskSchema.safeParse(task.payload);
-    if (!payload.success || payload.data.portal?.id !== "flycreative") throw new SafeError("invalid_task", "Invalid FlyCreative task.");
+    if (!payload.success || !["flycreative","alhind"].includes(payload.data.portal?.id ?? "")) throw new SafeError("invalid_task", "Invalid FlyCreative task.");
     const id = randomUUID();
     this.current = { id, task, taskId: task.id, callbacks, credentialsSent: false, timer: setTimeout(() => this.finish(false, "FlyCreative authentication timed out. No further login action will run."), 300_000) };
     callbacks.running([]);
     void this.listen().then(() => {
       if (this.current?.id !== id) return;
-      if (this.peer) this.sendStart(id);
+      if (this.peer || this.parent?.peer) this.sendStart(id);
       else callbacks.waiting("Connect the aiNad FlyCreative extension in ordinary Chrome. aiNad will start authentication when it connects.", []);
     }).catch(() => { if (this.current?.id === id) this.finish(false, "FlyCreative native bridge unavailable. Another aiNad instance may already own it."); });
   }
 
-  private send(message: unknown) { this.peer?.write(JSON.stringify(message) + "\n"); }
-  private sendStart(id: string) { this.send({ command: "authenticate", id, autoCaptcha: this.environment.AINAD_FLYCREATIVE_AUTO_CAPTCHA === "true", otpAction: this.environment.AINAD_FLYCREATIVE_OTP_ACTION || "fill", visualPauseMs: this.environment.AINAD_FLYCREATIVE_VISUAL_TEST === "1" ? 2500 : 0, loginOtpCancelTest: this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST === "1", otpFillOnly: this.environment.AINAD_FLYCREATIVE_OTP_FILL_ONLY === "1", observeOnly: this.environment.AINAD_FLYCREATIVE_OTP_INSPECT === "1", captchaTestOnly: this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1", fillCredentials: this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST_FILL_CREDENTIALS === "1" }); }
+  private send(message: unknown) { if (this.parent) this.parent.send(message); else this.peer?.write(JSON.stringify(message) + "\n"); }
+  private sendStart(id: string) {
+    if ((this.current?.task.payload as {portal?:{id?:string}})?.portal?.id === "alhind") { this.send({command:"alhind_authenticate",id}); return; }
+    this.send({ command: "authenticate", id, autoCaptcha: this.environment.AINAD_FLYCREATIVE_AUTO_CAPTCHA === "true", otpAction: this.environment.AINAD_FLYCREATIVE_OTP_ACTION || "fill", visualPauseMs: this.environment.AINAD_FLYCREATIVE_VISUAL_TEST === "1" ? 2500 : 0, loginOtpCancelTest: this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST === "1", otpFillOnly: this.environment.AINAD_FLYCREATIVE_OTP_FILL_ONLY === "1", observeOnly: this.environment.AINAD_FLYCREATIVE_OTP_INSPECT === "1", captchaTestOnly: this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1", fillCredentials: this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST_FILL_CREDENTIALS === "1" }); }
   private receive(message: { id?: string; status?: AuthStatus | "captcha_image"; image?: string }) {
+    const child = [...this.children].find(c => c.current?.id === message.id);
+    if (child) { child.receive(message); return; }
     const run = this.current;
+    if (run && message.id === run.id && (run.task.payload as {portal?:{id?:string}})?.portal?.id === "alhind") { this.receiveAlhind(message as unknown as {id:string;status:string;cards?:unknown;sourceUrl?:unknown}); return; }
     const searchMessage = message as typeof message & { results?: unknown; sourceUrl?: unknown };
     if (run && message.id === run.id && run.searchStarted && (message.status as string) === 'search_completed') {
       const parsed = z.array(FlightResultSchema).max(2000).safeParse(searchMessage.results);
@@ -169,6 +183,37 @@ export class FlyCreativeAuthRunner {
       run.callbacks.waiting(messages[message.status], []);
     }
   }
+  private receiveAlhind(message: {id:string;status:string;cards?:unknown;sourceUrl?:unknown}) {
+    const run=this.current; if(!run||run.id!==message.id)return;
+    const status=message.status;
+    if(['login_required','waiting_captcha','waiting_verification','submitted','waiting_otp','otp_filled','otp_submitted','authenticated','unknown','error','session_expired'].includes(status)) this.lastStatus=status as AuthStatus;
+    if(status==='login_required') {
+      if(run.credentialsSent)return;
+      const username=this.environment.ALHIND_PORTAL_USERNAME,password=this.environment.ALHIND_PORTAL_PASSWORD;
+      if(!username||!password){run.callbacks.waiting('Sign in to Alhind in ordinary Chrome. aiNad will continue this task after authentication.',[]);return;}
+      run.credentialsSent=true;this.send({command:'credentials',id:run.id,username,password});
+    } else if(status==='authenticated') {
+      if(run.task.type==='open_portal'){this.cancel();run.callbacks.completed(['alhind-authenticated'],null);return;}
+      const task=FlightSearchTaskSchema.safeParse(run.task.payload);if(!task.success){this.finish(false,'Invalid Alhind flight task.');return;}
+      if(run.searchStarted)return;run.searchStarted=true;run.callbacks.running(['alhind-authenticated']);
+      this.send({command:'flight_search',id:run.id,task:{origin:task.data.origin.canonical,destination:task.data.destination.canonical,date:task.data.departureDate}});
+    } else if(status==='search_completed'&&run.searchStarted) {
+      try {
+        const task=FlightSearchTaskSchema.parse(run.task.payload);
+        if(typeof message.sourceUrl!=='string')throw new Error('source');
+        const url=new URL(message.sourceUrl);if(url.origin!=='https://agents.alhind.com'||!/^\/(?:AirSearch\/SearchResult|SearchResult)(?:\/|$)/i.test(url.pathname))throw new Error('source');
+        const observedAt=new Date().toISOString(),sourceUrl=url.origin+url.pathname;
+        const results=normalizeFlightOffers(parseAlhindExtensionResults(message.cards),task,{portalId:'alhind',observedAt,sourceUrl});
+        this.cancel();run.callbacks.completed(['alhind-authenticated','alhind-search'],{results,sourceUrl,observedAt});
+      } catch { this.finish(false,'Alhind returned flight data that could not be verified.'); }
+    } else if(status==='searching')run.callbacks.running(['alhind-authenticated']);
+    else if(['page_unavailable','page_access_denied','page_read_failed'].includes(status)) this.finish(false, ({page_unavailable:'The Alhind tab closed or navigated away. Open Alhind and start the task again.',page_access_denied:'Chrome blocked the extension from reading Alhind. Check aiNad’s site access for agents.alhind.com.',page_read_failed:'The Alhind extension could not read the page after three checks. This does not mean you are signed out. Start the task again.'} as Record<string,string>)[status]);
+    else if(['error','search_failed','session_expired'].includes(status))this.finish(false,status==='session_expired'?'Alhind session expired. Start the task again to sign in.':status==='search_failed'?'Alhind could not complete the flight search. Review the route and date in Chrome, then try again.':'The Alhind extension could not complete this page action. This does not mean you are signed out. Check Chrome, then start the task again.');
+    else {
+      const prompts:Record<string,string>={waiting_otp:'Alhind requires an OTP. Hold Companion to say the complete code, or enter it in Chrome.',otp_filled:'OTP filled in Alhind; it has not been submitted.',otp_submitted:'OTP submitted once. Waiting for Alhind authentication.',waiting_captcha:'Complete Alhind’s CAPTCHA manually, then Continue.',submitted:'Alhind login submitted. Waiting for authentication.',unknown:'Checking the Alhind page. Waiting for it to finish loading.'};
+      if(prompts[status])run.callbacks.waiting(prompts[status],[]);
+    }
+  }
   canRecordOtp(taskId: string) {
     return this.current?.taskId === taskId && !this.current.otpSubmitted && ["submitted", "waiting_verification", "waiting_otp", "otp_filled"].includes(this.lastStatus ?? "");
   }
@@ -176,15 +221,24 @@ export class FlyCreativeAuthRunner {
     return this.current?.taskId === taskId && !this.current.otpSubmitted && ["waiting_otp", "otp_filled"].includes(this.lastStatus ?? "");
   }
   provideSpokenOtp(taskId: string, text: string) {
+    if ((this.current?.task.payload as {portal?:{id?:string}})?.portal?.id === 'alhind') {
+      const code=normalizeAlhindOtp(text);this.provideOtp(taskId,code,this.environment.AINAD_ALHIND_OTP_ACTION!=='fill');return code;
+    }
     const action = this.environment.AINAD_FLYCREATIVE_OTP_ACTION || "fill";
     if (!["cancel", "fill", "submit"].includes(action)) throw new SafeError("otp_config", "Invalid OTP action configuration.");
     if (!this.isWaitingForOtp(taskId)) throw new SafeError("otp_not_waiting", "No matching task is waiting for an OTP.");
     const code = normalizeSpokenOtp(text);
     this.current!.cancelAfterOtp = action === "cancel";
     this.provideOtp(taskId, code, action === "submit");
+    return code;
   }
   provideOtp(taskId: string, code: string, submit: boolean) {
     const run = this.current;
+    if ((run?.task.payload as {portal?:{id?:string}})?.portal?.id === 'alhind') {
+      if (!run || run.taskId!==taskId || !['waiting_otp','otp_filled'].includes(this.lastStatus??'') || run.otpSubmitted) throw new SafeError('otp_not_waiting','No matching Alhind task is waiting for an OTP.');
+      if(!/^[A-Za-z0-9]{4,10}$/.test(code))throw new SafeError('invalid_otp','Enter the complete Alhind OTP (4–10 characters).');
+      if(submit)run.otpSubmitted=true;this.send({command:'provide_otp',id:run.id,code,submit});return;
+    }
     if (!run || run.taskId !== taskId || !["waiting_otp", "otp_filled"].includes(this.lastStatus ?? "") || run.otpSubmitted || this.environment.AINAD_FLYCREATIVE_OTP_INSPECT === "1" || this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1")
       throw new SafeError("otp_not_waiting", "No matching FlyCreative task is waiting for an OTP.");
     if (submit && this.environment.AINAD_FLYCREATIVE_OTP_ACTION === "cancel") throw new SafeError("otp_submit_disabled", "OTP submission is disabled in Cancel test mode.");
@@ -199,8 +253,10 @@ export class FlyCreativeAuthRunner {
     if (!run || run.taskId !== taskId || this.lastStatus !== "otp_filled" || (this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST !== "1" && this.environment.AINAD_FLYCREATIVE_OTP_ACTION !== "cancel")) throw new SafeError("otp_not_waiting", "No test OTP dialog is ready to cancel.");
     this.send({ command: "cancel_otp", id: run.id });
   }
-  resume() { if (this.current && this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST !== "1") this.send({ command: "resume", id: this.current.id }); }
+  resume() { if (this.current && ((this.current.task.payload as {portal?:{id?:string}})?.portal?.id === "alhind" || this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST !== "1")) this.send({ command: "resume", id: this.current.id }); }
   cancel() {
+    for (const child of this.children) child.cancel();
+    this.children.clear();
     if (this.current) { clearTimeout(this.current.timer); this.send({ command: "cancel", id: this.current.id }); }
     this.current = undefined; this.lastStatus = undefined;
   }

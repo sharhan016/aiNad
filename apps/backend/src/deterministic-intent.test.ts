@@ -126,3 +126,41 @@ describe("deterministic known intents", () => {
     });
   });
 });
+
+it.each(["al-Hind", "Al.Hind", "Al_Hind", "AL-  HIND"])(
+  "recognizes separated Alhind names directly: %s",
+  (name) => {
+    expect(
+      parseKnownIntent(`Search Calicut to Dubai tomorrow on ${name}`),
+    ).toMatchObject({
+      status: "ready",
+      task: { portal: { id: "alhind", spoken: name } },
+    });
+  },
+);
+
+it("retains both explicit portal names for the requested route and date", () => {
+  expect(parseKnownIntent("30th October Dubai to Calicut check on Al Hind and Fly Creative")).toMatchObject({
+    status:"ready",task:{type:"flight_search",portals:["alhind","flycreative"],origin:{canonical:"DXB"},destination:{canonical:"CCJ"},dateExpression:"30th October"},
+  });
+});
+it("does not search a second explicitly excluded portal",()=>{
+ expect(parseKnownIntent("Check Dubai to Calicut 30th October on Alhind, not Fly Creative")?.task).toMatchObject({portal:{id:'alhind'}});
+ expect((parseKnownIntent("Check Dubai to Calicut 30th October on Alhind, not Fly Creative")?.task as any).portals).toBeUndefined();
+});
+
+it.each([
+  "Calicut to Dubai, 26 October, on Fly Creative and Alhind",
+  "Calicut to Dubai, 26 October, on Alhind and Fly Creative",
+  "26th October, Dubai to Calicut, Al Hind and Fly Creative",
+])("recognizes a complete two-portal request without an imperative verb: %s",async(text)=>{
+  const fallback={parse:vi.fn().mockResolvedValue({status:'clarification',task:null,message:'Choose one portal'})};
+  const parser=new KnownFirstIntentParser(fallback);
+  const result=await parser.parse(text,{capturedAt:'2026-10-17T12:00:00.000Z',timezone:'Asia/Kolkata'},new AbortController().signal);
+  expect(result).toMatchObject({status:'ready',task:{type:'flight_search',portals:['alhind','flycreative']}});
+  expect(fallback.parse).not.toHaveBeenCalled();
+});
+it('still requires the missing route/date details rather than creating an incomplete parallel task',()=>{
+ expect(parseKnownIntent('Calicut to Dubai on Fly Creative and Alhind')).toBeNull();
+ expect(parseKnownIntent('Calicut, 26 October, on Fly Creative and Alhind')).toBeNull();
+});

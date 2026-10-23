@@ -146,3 +146,69 @@ export function withFlightOfferSummary(
     summary: summarizeFlightOffers(resultSet.results, preferredAirlines),
   };
 }
+
+// Match schedules independently of portal-specific itinerary keys and formatting.
+function canonical(value: string) {
+  return value
+    .normalize("NFKC")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+// This MVP matches the complete flight-number sequence within route/date.
+// Portal-specific timing and fare labels do not split the same flight.
+export function compareFlightOffers(
+  offers: readonly FlightOffer[],
+  preferredAirlines: readonly string[] = DEFAULT_PREFERRED_AIRLINES,
+): import("@ainad/contracts").FlightComparison {
+  const groups = new Map<string, FlightOffer[]>();
+  for (const offer of offers) {
+    const key = JSON.stringify([
+      offer.origin,
+      offer.destination,
+      offer.departureDate,
+      offer.flightNumbers.map((number) =>
+        canonical(number).replace(/^([A-Z0-9]{2})0+(\d)/, "$1$2"),
+      ),
+    ]);
+    groups.set(key, [...(groups.get(key) ?? []), offer]);
+  }
+  const rows = [...groups.entries()].map(([id, fares]) => {
+    const byPortal = [...new Set(fares.map((f) => f.portalId))].map(
+      (portal) =>
+        fares.filter((f) => f.portalId === portal).sort(compareOffers)[0],
+    );
+    const priceBasis = (f: FlightOffer) =>
+      JSON.stringify([
+        f.currency,
+        f.priceScope,
+        f.passengers.adults,
+        f.passengers.children,
+        f.passengers.infants,
+      ]);
+    const comparable =
+      byPortal.length === 2 &&
+      byPortal.every((f) => f.priceScope !== "unknown") &&
+      new Set(byPortal.map(priceBasis)).size === 1;
+    const ordered = [...byPortal].sort(compareOffers);
+    const priceDifference = comparable
+      ? Number((ordered.at(-1)!.price - ordered[0].price).toFixed(3))
+      : null;
+    return {
+      id,
+      offers: byPortal,
+      comparable,
+      reasons:
+        byPortal.length < 2
+          ? []
+          : comparable
+            ? []
+            : [
+                "Currency, passenger count or price basis differs; no price difference calculated.",
+              ],
+      cheapest: comparable ? ordered[0] : null,
+      priceDifference,
+      savings: priceDifference,
+    };
+  });
+  return { rows, summary: summarizeFlightOffers(offers, preferredAirlines) };
+}

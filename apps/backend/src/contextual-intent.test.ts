@@ -156,3 +156,102 @@ describe("contextual flight intent", () => {
     });
   });
 });
+
+it.each([
+  "Alhind",
+  "Al-Hild",
+  "Alhil",
+  "Al Hil",
+  "al-Hind",
+  "Al.Hind",
+  "Al_Hind",
+  "AL-  HIND",
+])(
+  "switches a FlyCreative follow-up to %s while preserving route/date",
+  async (portal) => {
+    const { parser, provider } = parserWith({
+      status: "unsupported",
+      task: null,
+      message: "Unsupported",
+    });
+    const signal = new AbortController().signal;
+    await parser.parse(
+      "Search Calicut to Dubai on 25th October on FlyCreative",
+      context(),
+      signal,
+    );
+    const result = await parser.parse(
+      `Do the same search for ${portal}`,
+      context("2026-09-28T12:05:00Z"),
+      signal,
+    );
+    expect(result).toMatchObject({
+      status: "ready",
+      task: {
+        portal: { id: "alhind" },
+        origin: { canonical: "CCJ" },
+        destination: { canonical: "DXB" },
+        departureDate: "2026-10-25",
+      },
+    });
+    expect(provider.parse).not.toHaveBeenCalled();
+  },
+);
+it("clarifies an unrecognized portal switch instead of repeating FlyCreative", async () => {
+  const { parser, provider } = parserWith({
+    status: "ready",
+    task: {
+      type: "flight_search",
+      portal: { id: "flycreative", spoken: "FlyCreative" },
+      origin: { kind: "airport", canonical: "CCJ", spoken: "Calicut" },
+      destination: { kind: "airport", canonical: "DXB", spoken: "Dubai" },
+      dateExpression: "2026-10-25",
+      departureDate: "2026-10-25",
+      timePreference: "any",
+    },
+    message: "",
+  });
+  const signal = new AbortController().signal;
+  await parser.parse(
+    "Search Calicut to Dubai on 25th October on FlyCreative",
+    context(),
+    signal,
+  );
+  const result = await parser.parse(
+    "Do the same search for Al-Hilt",
+    context("2026-09-28T12:05:00Z"),
+    signal,
+  );
+  expect(result).toMatchObject({
+    status: "clarification",
+    task: {
+      portal: null,
+      origin: { canonical: "CCJ" },
+      destination: { canonical: "DXB" },
+      departureDate: "2026-10-25",
+    },
+  });
+  expect(provider.parse).not.toHaveBeenCalled();
+  expect(
+    await parser.parse("Alhind", context("2026-09-28T12:06:00Z"), signal),
+  ).toMatchObject({
+    status: "ready",
+    task: { portal: { id: "alhind" }, departureDate: "2026-10-25" },
+  });
+});
+it('supports both-portal follow-ups and clears the parallel selection for a subsequent single portal',async()=>{
+ const {parser}=parserWith({status:'unsupported',task:null,message:'Unsupported'});
+ const signal=new AbortController().signal;
+ await parser.parse('Check Dubai to Calicut 30th October on Alhind',context(),signal);
+ const both=await parser.parse('Do the same search on Alhind and Fly Creative',context(),signal);
+ expect(both.task).toMatchObject({portals:['alhind','flycreative'],origin:{canonical:'DXB'},destination:{canonical:'CCJ'}});
+ const one=await parser.parse('Same search only on Fly Creative',context(),signal);
+ expect(one.task).toMatchObject({portal:{id:'flycreative'}});expect((one.task as FlightDraft).portals).toBeUndefined();
+});
+
+it('accepts the exact screenshot request as a fresh parallel search without asking to choose a portal',async()=>{
+ const {parser,provider}=parserWith({status:'clarification',task:null,message:'Please choose a portal'});
+ const result=await parser.parse('Calicut to Dubai, 26 October, on Fly Creative and Alhind',context('2026-10-17T12:00:00Z'),new AbortController().signal);
+ expect(result).toMatchObject({status:'ready',task:{portals:['alhind','flycreative'],origin:{canonical:'CCJ'},destination:{canonical:'DXB'},dateExpression:'26 October'}});
+ expect(provider.parse).not.toHaveBeenCalled();
+});

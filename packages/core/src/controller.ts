@@ -106,7 +106,7 @@ export class Controller {
     }
   }
   showOtpPreview(taskId: string, code: string) {
-    if (this.state.task?.id !== taskId || !/^[A-Za-z0-9]{4}$/.test(code)) return;
+    if (this.state.task?.id !== taskId || !/^[A-Za-z0-9]{4,10}$/.test(code)) return;
     clearTimeout(this.otpPreviewTimer);
     this.state = { ...this.state, otpPreview: code };
     this.changed(structuredClone(this.state));
@@ -139,12 +139,12 @@ export class Controller {
       if (epoch !== this.epoch || this.state.task?.id !== taskId) return;
       this.sensitiveTaskId = undefined;
       if (this.state.automation.status !== "waiting_for_user") return;
-      this.publish("waiting_for_user", "One-time code received. Sending it to the waiting FlyCreative task…");
+      this.publish("waiting_for_user", `One-time code received. Sending it to the waiting ${this.state.automation.portalId === "alhind" ? "Alhind" : "FlyCreative"} task…`);
       consume(taskId, result.text);
     } catch {
       if (epoch !== this.epoch || this.state.task?.id !== taskId) return;
       this.sensitiveTaskId = undefined;
-      this.publish("waiting_for_user", "Could not use that code. Please hold to talk and say exactly four digits again.");
+      this.publish("waiting_for_user", this.state.automation.portalId === "alhind" ? "Could not use that code. Please hold to talk and say the complete OTP again." : "Could not use that code. Please hold to talk and say exactly four digits again.");
     }
   }
   begin(language: Language) {
@@ -341,13 +341,14 @@ export class Controller {
     );
     return true;
   }
-  automationWaiting(taskId: string, message: string, actions: string[]) {
+  automationWaiting(taskId: string, message: string, actions: string[], portalId?: import("@ainad/contracts").PortalId) {
     if (!this.isCurrentAutomation(taskId)) return false;
     this.state = {
       ...this.state,
       automation: {
         ...this.state.automation,
         status: "waiting_for_user",
+        ...(portalId ? { portalId } : {}),
         actions,
       },
     };

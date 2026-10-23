@@ -21,6 +21,7 @@ export type PortalReference = z.infer<typeof PortalReferenceSchema>;
 export const FlightDraftSchema = z
   .object({
     type: z.literal("flight_search"),
+    portals: z.array(PortalIdSchema).min(1).max(2).optional(),
     portal: PortalReferenceSchema.nullable(),
     origin: LocationSchema.nullable(),
     destination: LocationSchema.nullable(),
@@ -56,6 +57,7 @@ export type OpenPortalTask = z.infer<typeof OpenPortalTaskSchema>;
 export const FlightSearchTaskSchema = z
   .object({
     type: z.literal("flight_search"),
+    portals: z.array(PortalIdSchema).min(1).max(2).optional(),
     portal: PortalReferenceSchema.nullable(),
     origin: LocationSchema,
     destination: LocationSchema,
@@ -138,6 +140,51 @@ export interface FlightResultSet {
   observedAt: string;
   summary?: FlightOfferSummary;
 }
+export interface FlightComparisonRow {
+  id: string;
+  offers: FlightOffer[];
+  comparable: boolean;
+  reasons: string[];
+  cheapest: FlightOffer | null;
+  savings: number | null;
+  /** Listed-price difference; does not imply equivalent fare conditions. */
+  priceDifference: number | null;
+}
+export interface FlightComparison {
+  rows: FlightComparisonRow[];
+  summary: FlightOfferSummary;
+}
+export interface SearchCriteria {
+  origin: string;
+  destination: string;
+  departureDate: string;
+  timezone: string;
+  timePreference: FlightSearchTask["timePreference"];
+  passengers: z.infer<typeof PassengerMixSchema>;
+  cabin: string;
+}
+export interface PortalSearchState {
+  status:
+    | "not_started"
+    | "searching"
+    | "waiting_for_user"
+    | "completed"
+    | "failed"
+    | "cancelled";
+  fares: FlightOffer[];
+  startedAt: string | null;
+  finishedAt: string | null;
+  observedAt: string | null;
+  error: string | null;
+}
+export interface FlightSearchSession {
+  id: string;
+  criteria: SearchCriteria;
+  createdAt: string;
+  updatedAt: string;
+  portals: Record<PortalId, PortalSearchState>;
+  comparison: FlightComparison;
+}
 export interface AutomationState {
   status: "idle" | "running" | "waiting_for_user" | "completed" | "failed";
   taskId: string | null;
@@ -211,6 +258,7 @@ export type Stage =
   | "cancelled"
   | "error";
 export interface Snapshot {
+  searchSession?: FlightSearchSession | null;
   stage: Stage;
   revision: number;
   transcript: string;

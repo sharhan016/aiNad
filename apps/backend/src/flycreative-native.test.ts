@@ -41,5 +41,10 @@ it("round-trips native messaging frames through the private socket without crede
     await next("cancel");
     expect(callbacks.completed).toHaveBeenCalledWith(["flycreative-authenticated"], null);
     expect(JSON.stringify(diagnostics)).not.toContain("synthetic-secret");
+    runner.start({id:'alhind-task',status:'confirmed',type:'flight_search',payload:{type:'flight_search',portal:{id:'alhind',spoken:'Alhind'},origin:{kind:'airport',canonical:'CCJ',spoken:'Calicut'},destination:{kind:'airport',canonical:'DXB',spoken:'Dubai'},dateExpression:'2026-10-25',departureDate:'2026-10-25',timePreference:'any',timezone:'Asia/Kolkata'}} as TaskEnvelope,callbacks);
+    const alhind=await next('alhind_authenticate');send({id:alhind.id,status:'authenticated'});await next('flight_search');
+    send({id:alhind.id,status:'search_completed',sourceUrl:'https://agents.alhind.com/SearchResult/Fixture',cards:[{text:'SpiceJet SG-5154 CCJ 18:40 DXB 21:10 4 Hrs 0 Min INR 21999',pseudoText:'',attributes:{airline:null,flightNumber:null,departure:null,arrival:null,price:null,currency:null}}]});
+    await vi.waitFor(()=>expect(callbacks.completed).toHaveBeenCalledWith(['alhind-authenticated','alhind-search'],expect.objectContaining({results:[expect.objectContaining({portalId:'alhind',price:21999})]})));
+
   } finally { host.stdin.end(); host.kill(); await runner.close(); }
 });

@@ -1,3 +1,4 @@
+import { FlightComparison } from "./FlightComparison";
 import { useEffect, useRef, useState } from "react";
 import type {
   FlightSearchTask,
@@ -156,7 +157,7 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
     state.stage,
   );
   return (
-    <main className={`assistant ${listening ? "is-listening" : ""}`}>
+    <main className={`assistant ${listening ? "is-listening" : ""} ${state.searchSession && state.stage === "results" ? "comparison-settled" : ""}`}>
       <header>
         <div className="brand" aria-label="aiNad">
           ai<span>Nad</span>
@@ -233,11 +234,11 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
           )}
         </div>
         <p className="message">{error || state.message}</p>
-        {state.stage === "waiting_for_user" && state.automation.portalId === "flycreative" && /OTP/.test(state.message) && !/submitted/.test(state.message) && (
-          <div aria-label="FlyCreative OTP entry">
-            <label>One-time code <input aria-label="One-time code" type="password" autoComplete="one-time-code" maxLength={4} value={otp} onChange={event => setOtp(event.target.value)} /></label>
-            <button disabled={pending || !/^[A-Za-z0-9]{4}$/.test(otp)} onClick={() => { const code = otp; setOtp(""); void run(() => bridge.provideOtp(state.task!.id, code, false)); }}>Fill OTP only</button>
-            <button disabled={pending || !/^[A-Za-z0-9]{4}$/.test(otp)} onClick={() => { const code = otp; setOtp(""); void run(() => bridge.provideOtp(state.task!.id, code, true)); }}>Verify OTP</button>
+        {state.stage === "waiting_for_user" && ["flycreative", "alhind"].includes(state.automation.portalId ?? "") && /OTP/.test(state.message) && !/submitted/.test(state.message) && (
+          <div aria-label={state.automation.portalId === "alhind" ? "Alhind OTP entry" : "FlyCreative OTP entry"}>
+            <label>One-time code <input aria-label="One-time code" type="password" autoComplete="one-time-code" maxLength={state.automation.portalId === "alhind" ? 10 : 4} value={otp} onChange={event => setOtp(event.target.value)} /></label>
+            <button disabled={pending || !(state.automation.portalId === "alhind" ? /^[A-Za-z0-9]{4,10}$/ : /^[A-Za-z0-9]{4}$/).test(otp)} onClick={() => { const code = otp; setOtp(""); void run(() => bridge.provideOtp(state.task!.id, code, false)); }}>Fill OTP only</button>
+            <button disabled={pending || !(state.automation.portalId === "alhind" ? /^[A-Za-z0-9]{4,10}$/ : /^[A-Za-z0-9]{4}$/).test(otp)} onClick={() => { const code = otp; setOtp(""); void run(() => bridge.provideOtp(state.task!.id, code, true)); }}>Verify OTP</button>
           </div>
         )}
         {state.originalTranscript && (
@@ -246,7 +247,7 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
         {flight && (
           <div className="task-summary">
             <span>
-              {flight.portal?.id === "alhind" ? "Alhind" : "FlyCreative"}
+              {flight.portals?.length === 2 ? "Alhind + FlyCreative" : flight.portal?.id === "alhind" ? "Alhind" : "FlyCreative"}
             </span>
             <strong>
               {flight.origin.canonical} <b>→</b> {flight.destination.canonical}
@@ -273,7 +274,7 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
             </button>
           </div>
         )}
-        {state.automation.resultSet && (
+        {!state.searchSession && state.automation.resultSet && (
           <section className="results" aria-label="Flight results">
             <div className="results-head">
               <strong>Flights</strong>
@@ -358,6 +359,7 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
           </section>
         )}
       </section>
+      {state.searchSession && <FlightComparison key={state.searchSession.id} session={state.searchSession} />}
     </main>
   );
 }

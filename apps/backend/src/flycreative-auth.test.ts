@@ -98,3 +98,24 @@ it("continues an authenticated flight task into search and returns validated off
   expect(f.cb.completed).toHaveBeenCalledWith(['flycreative-authenticated','flycreative-search'],expect.objectContaining({results:[expect.objectContaining({portalId:'flycreative',price:22490,origin:'CNN',destination:'DXB'})]}));
   expect(f.internals.current).toBeUndefined();
 });
+
+it("multiplexes concurrent portal UUIDs over one peer without crossing credentials or cancellations",async()=>{
+ const root=new FlyCreativeAuthRunner({ALHIND_PORTAL_USERNAME:'alhind-test',ALHIND_PORTAL_PASSWORD:'alhind-secret',FLYCREATIVE_PORTAL_USERNAME:'fly-test',FLYCREATIVE_PORTAL_PASSWORD:'fly-secret'},()=>{});
+ vi.spyOn(root,'listen').mockResolvedValue();
+ const peer={write:vi.fn()};
+ const internal=root as any;internal.peer=peer;
+ const alhind=root.fork(),fly=root.fork();
+ const a=callbacks(),f=callbacks();
+ alhind.start({...task,id:'both',payload:{type:'open_portal',portal:{id:'alhind',spoken:'Alhind'}}},a);
+ fly.start({...task,id:'both'},f);
+ await Promise.resolve();await Promise.resolve();
+ const aid=(alhind as any).current.id,fid=(fly as any).current.id;
+ expect(aid).not.toBe(fid);
+ internal.receive({id:aid,status:'login_required'});internal.receive({id:fid,status:'login_required'});
+ const packets=peer.write.mock.calls.map(([s])=>JSON.parse(s));
+ expect(packets.find(p=>p.id===aid && p.command==='credentials').username).toBe('alhind-test');
+ expect(packets.find(p=>p.id===fid && p.command==='credentials').username).toBe('fly-test');
+ internal.receive({id:aid,status:'authenticated'});
+ expect(a.completed).toHaveBeenCalledOnce();expect((fly as any).current.id).toBe(fid);
+ internal.receive({id:fid,status:'authenticated'});expect(f.completed).toHaveBeenCalledOnce();root.cancel();
+});

@@ -21,7 +21,16 @@ export const PORTALS: readonly PortalDefinition[] = [
     id: "alhind",
     name: "Alhind",
     envKey: "ALHIND_PORTAL_URL",
-    aliases: ["alhind", "al hind", "alhind portal"],
+    aliases: [
+      "alhind",
+      "al hind",
+      "alhind portal",
+      "alhil",
+      "al hil",
+      "alhild",
+      "al hild",
+      "al-hild",
+    ],
   },
   {
     id: "flycreative",

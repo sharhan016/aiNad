@@ -46,9 +46,16 @@ process.stdin.on('data', chunk => {
         if (socket?.readyState === 'open') socket.write(JSON.stringify({ id: message.id, status: 'captcha_image', image: message.image }) + '\n');
         continue;
       }
+      if (typeof message.id === 'string' && /^[a-f0-9-]{36}$/.test(message.id) && message.status === 'search_completed' && typeof message.sourceUrl === 'string' && message.sourceUrl.length <= 1000 &&
+          ((Array.isArray(message.results) && message.results.length <= 2000) || (Array.isArray(message.cards) && message.cards.length <= 100))) {
+        const packet = {id:message.id,status:message.status,sourceUrl:message.sourceUrl};
+        if (Array.isArray(message.cards)) packet.cards=message.cards; else packet.results=message.results;
+        if (socket?.readyState === 'open') socket.write(JSON.stringify(packet)+'\n');
+        continue;
+      }
       // Chrome can report only bounded status, never request arbitrary secrets.
       if (typeof message.id === 'string' && /^[a-f0-9-]{36}$/.test(message.id) &&
-          ['login_required','waiting_captcha','waiting_verification','submitted','authenticated','unknown','error','captcha_filled_test','captcha_ocr_failed','waiting_otp','otp_filled','otp_submitted','otp_cancelled_test','otp_cancel_failed'].includes(message.status)) {
+          ['login_required','waiting_captcha','waiting_verification','submitted','authenticated','unknown','error','captcha_filled_test','captcha_ocr_failed','waiting_otp','otp_filled','otp_submitted','otp_cancelled_test','otp_cancel_failed','searching','search_failed','session_expired','page_unavailable','page_access_denied','page_read_failed'].includes(message.status)) {
         if (socket?.readyState === 'open') socket.write(JSON.stringify({ id: message.id, status: message.status }) + '\n');
       }
     } catch { stop(); }
