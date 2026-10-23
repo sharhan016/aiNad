@@ -22,6 +22,7 @@ export class Controller {
   private abort = new AbortController();
   private epoch = 0;
   private sensitiveTaskId?: string;
+  private otpPreviewTimer?: ReturnType<typeof setTimeout>;
   state: Snapshot;
   constructor(
     private stt: SpeechToText,
@@ -59,6 +60,8 @@ export class Controller {
     this.changed(structuredClone(this.state));
   }
   private invalidate() {
+    clearTimeout(this.otpPreviewTimer);
+    this.state = { ...this.state, otpPreview: undefined };
     this.sensitiveTaskId = undefined;
     this.abort.abort();
     this.abort = new AbortController();
@@ -101,6 +104,17 @@ export class Controller {
     } catch (e) {
       this.failed(e, epoch);
     }
+  }
+  showOtpPreview(taskId: string, code: string) {
+    if (this.state.task?.id !== taskId || !/^[A-Za-z0-9]{4}$/.test(code)) return;
+    clearTimeout(this.otpPreviewTimer);
+    this.state = { ...this.state, otpPreview: code };
+    this.changed(structuredClone(this.state));
+    this.otpPreviewTimer = setTimeout(() => {
+      this.state = { ...this.state, otpPreview: undefined };
+      this.changed(structuredClone(this.state));
+    }, 10_000); // 10 seconds
+    this.otpPreviewTimer.unref?.();
   }
   get isSensitiveRecording() { return !!this.sensitiveTaskId; }
   beginSensitiveInput(language: Language) {

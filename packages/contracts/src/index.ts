@@ -215,6 +215,8 @@ export interface Snapshot {
   revision: number;
   transcript: string;
   originalTranscript: string;
+  /** Ephemeral local UI preview; never include in diagnostics or intent prompts. */
+  otpPreview?: string;
   language: Language;
   context: CommandContext | null;
   task: TaskEnvelope | null;

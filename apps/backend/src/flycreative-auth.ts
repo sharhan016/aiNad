@@ -1,17 +1,19 @@
 import { normalizeSpokenOtp } from "./spoken-otp";
 import { readCaptcha } from "./captcha-ocr";
+import { z } from "zod";
 import net, { type Socket } from "node:net";
 import { mkdir, stat, chmod, unlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { TaskEnvelope } from "@ainad/contracts";
-import { FlightSearchTaskSchema, OpenPortalTaskSchema } from "@ainad/contracts";
-import { SafeError } from "@ainad/core";
+import { FlightSearchTaskSchema, OpenPortalTaskSchema, FlightResultSchema } from "@ainad/contracts";
+import { SafeError, normalizeFlightOffers } from "@ainad/core";
 import type { BrowserRunCallbacks } from "./browser-runner";
 
 export const bridgeDirectory = () => path.join("/tmp", `ainad-flycreative-${process.getuid?.() ?? "user"}`);
 export const bridgeSocket = () => path.join(bridgeDirectory(), "bridge.sock");
 const messages = {
+  session_expired: "FlyCreative signed you out because the session expired. Start the task again to sign in and continue the search.",
   otp_cancel_failed: "OTP Cancel did not dismiss the popup. No OTP verification was submitted; review Chrome.",
   otp_cancelled_test: "OTP test code filled and Cancel verified: the OTP popup is no longer visible. OTP Submit was not clicked.",
   waiting_otp: "FlyCreative requires a four-character OTP. Enter the code in aiNad or directly in Chrome. No code is stored or logged.",
@@ -19,9 +21,9 @@ const messages = {
   otp_submitted: "OTP submitted once. Waiting for verified FlyCreative authentication.",
   captcha_filled_test: "CAPTCHA OCR test filled the field. Login submission is disabled; recognition is not validated by FlyCreative.",
   captcha_ocr_failed: "CAPTCHA OCR test could not read or fill this image. No login was submitted.",
-  waiting_captcha: "Complete FlyCreative's CAPTCHA in ordinary Chrome, then choose Resume in aiNad. No search will run.",
+  waiting_captcha: "Complete FlyCreative's CAPTCHA in ordinary Chrome, then choose Resume in aiNad.",
   waiting_verification: "Complete FlyCreative's manual verification in ordinary Chrome. aiNad is watching for sign-in confirmation.",
-  submitted: "FlyCreative login submitted. Waiting for a verified signed-in state; no search will run.",
+  submitted: "FlyCreative login submitted. Waiting for a verified signed-in state.",
   authenticated: "FlyCreative authentication confirmed in ordinary Chrome. No flight search was executed.",
   unknown: "FlyCreative authentication is unverified. Review the Chrome tab; no login fields or positive signed-in marker were found.",
   error: "FlyCreative authentication failed or the page changed. Review Chrome and start a new task; no automatic retry was attempted.",
@@ -34,7 +36,7 @@ export class FlyCreativeAuthRunner {
   private server?: net.Server;
   private peer?: Socket;
   private starting?: Promise<void>;
-  private current?: { id: string; taskId: string; otpSubmitted?: boolean; cancelAfterOtp?: boolean; callbacks: BrowserRunCallbacks; credentialsSent: boolean; ocrStarted?: boolean; timer: NodeJS.Timeout };
+  private current?: { id: string; taskId: string; task: TaskEnvelope; searchStarted?: boolean; otpSubmitted?: boolean; cancelAfterOtp?: boolean; callbacks: BrowserRunCallbacks; credentialsSent: boolean; ocrStarted?: boolean; timer: NodeJS.Timeout };
   private lastStatus?: AuthStatus;
   constructor(private readonly environment: NodeJS.ProcessEnv = process.env,
     private readonly diagnostic: (status: string) => void = status => process.stderr.write(JSON.stringify({ name: "flycreative_auth", status }) + "\n")) {}
@@ -100,7 +102,7 @@ export class FlyCreativeAuthRunner {
     const payload = task.type === "open_portal" ? OpenPortalTaskSchema.safeParse(task.payload) : FlightSearchTaskSchema.safeParse(task.payload);
     if (!payload.success || payload.data.portal?.id !== "flycreative") throw new SafeError("invalid_task", "Invalid FlyCreative task.");
     const id = randomUUID();
-    this.current = { id, taskId: task.id, callbacks, credentialsSent: false, timer: setTimeout(() => this.finish(false, "FlyCreative authentication timed out. No further login action will run."), 300_000) };
+    this.current = { id, task, taskId: task.id, callbacks, credentialsSent: false, timer: setTimeout(() => this.finish(false, "FlyCreative authentication timed out. No further login action will run."), 300_000) };
     callbacks.running([]);
     void this.listen().then(() => {
       if (this.current?.id !== id) return;
@@ -113,6 +115,17 @@ export class FlyCreativeAuthRunner {
   private sendStart(id: string) { this.send({ command: "authenticate", id, autoCaptcha: this.environment.AINAD_FLYCREATIVE_AUTO_CAPTCHA === "true", otpAction: this.environment.AINAD_FLYCREATIVE_OTP_ACTION || "fill", visualPauseMs: this.environment.AINAD_FLYCREATIVE_VISUAL_TEST === "1" ? 2500 : 0, loginOtpCancelTest: this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST === "1", otpFillOnly: this.environment.AINAD_FLYCREATIVE_OTP_FILL_ONLY === "1", observeOnly: this.environment.AINAD_FLYCREATIVE_OTP_INSPECT === "1", captchaTestOnly: this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1", fillCredentials: this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST_FILL_CREDENTIALS === "1" }); }
   private receive(message: { id?: string; status?: AuthStatus | "captcha_image"; image?: string }) {
     const run = this.current;
+    const searchMessage = message as typeof message & { results?: unknown; sourceUrl?: unknown };
+    if (run && message.id === run.id && run.searchStarted && (message.status as string) === 'search_completed') {
+      const parsed = z.array(FlightResultSchema).max(2000).safeParse(searchMessage.results);
+      const task = FlightSearchTaskSchema.safeParse(run.task.payload);
+      if (!parsed.success || !task.success || typeof searchMessage.sourceUrl !== 'string' || !/^https:\/\/(?:www\.)?flycreative\.in\/wlweb\/Flight\/Search$/i.test(searchMessage.sourceUrl)) { this.finish(false, 'FlyCreative returned invalid flight data.'); return; }
+      const observedAt = new Date().toISOString();
+      const resultSet = { sourceUrl: searchMessage.sourceUrl, observedAt, results: normalizeFlightOffers(parsed.data, task.data, { portalId: 'flycreative', sourceUrl: searchMessage.sourceUrl, observedAt }) };
+      this.cancel(); run.callbacks.completed(['flycreative-authenticated', 'flycreative-search'], resultSet); return;
+    }
+    if (run && message.id === run.id && (message.status as string) === 'search_failed') { this.finish(false, 'FlyCreative search could not verify the form or finish reading results. Review the route, date and one-adult Economy settings, then start a new task.'); return; }
+    if (run && message.id === run.id && (message.status as string) === 'searching') { run.callbacks.running(['flycreative-authenticated']); return; }
     if (run && message.id === run.id && message.status === "captcha_image" && (this.environment.AINAD_FLYCREATIVE_CAPTCHA_TEST === "1" || this.environment.AINAD_FLYCREATIVE_LOGIN_OTP_CANCEL_TEST === "1" || this.environment.AINAD_FLYCREATIVE_AUTO_CAPTCHA === "true")) {
       if (run.ocrStarted || typeof message.image !== "string") return;
       run.ocrStarted = true;
@@ -143,8 +156,14 @@ export class FlyCreativeAuthRunner {
       this.cancel();
       run.callbacks.completed(["flycreative-otp-cancelled"], null);
     } else if (message.status === "authenticated") {
-      this.finish(true, messages.authenticated);
-    } else if ((message.status === "error" || message.status === "otp_cancel_failed")) {
+      const task = FlightSearchTaskSchema.safeParse(run.task.payload);
+      if (run.task.type === 'flight_search' && task.success) {
+        if (run.searchStarted) return;
+        run.searchStarted = true;
+        run.callbacks.running(['flycreative-authenticated']);
+        this.send({ command: 'flight_search', id: run.id, task: { origin: task.data.origin.canonical, destination: task.data.destination.canonical, date: task.data.departureDate, nonstop: ['CCJ','COK','CNN'].includes(task.data.origin.canonical) && task.data.destination.canonical === 'DXB' && this.environment.AINAD_FLYCREATIVE_NONSTOP_ONLY !== 'false' } });
+      } else this.finish(true, messages.authenticated);
+    } else if ((message.status === "error" || message.status === "otp_cancel_failed" || message.status === "session_expired")) {
       this.finish(false, messages[message.status]);
     } else {
       run.callbacks.waiting(messages[message.status], []);

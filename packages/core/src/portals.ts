@@ -27,7 +27,14 @@ export const PORTALS: readonly PortalDefinition[] = [
     id: "flycreative",
     name: "FlyCreative",
     envKey: "FLYCREATIVE_PORTAL_URL",
-    aliases: ["flycreative", "fly creative", "flycreative portal"],
+    // Observed speech-recognition variants of the same portal name.
+    aliases: [
+      "flycreative",
+      "fly creative",
+      "flycreative portal",
+      "flight creative",
+      "flightcreative",
+    ],
   },
 ] as const;
 

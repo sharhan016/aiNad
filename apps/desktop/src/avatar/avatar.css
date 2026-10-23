@@ -10,9 +10,12 @@ body.avatar-window #root {
 
 .avatar {
   /* Dialogue top is measured from the window top: smaller values raise the card. */
-  --dialogue-top: 280px;
-  --dialogue-bottom: 12px;
-  --dialogue-side: 8px;
+  --dialogue-top: 290px;
+  --dialogue-bottom: 5px;
+  --dialogue-side: 10px;
+  /* Increase to move the dialogue center right while keeping its right edge onscreen. */
+  --dialogue-right-offset: 24px;
+  --status-right: 8px;
   --dialogue-max-height: 180px;
   position: relative;
   display: flex;
@@ -47,7 +50,7 @@ body.avatar-window #root {
 
 .avatar-status {
   position: absolute;
-  right: 18px;
+  right: var(--status-right);
   bottom: 15px;
   display: flex;
   align-items: center;
@@ -112,7 +115,7 @@ body.avatar-window #root {
 .companion-feedback {
   position: absolute;
   top: var(--dialogue-top);
-  left: var(--dialogue-side);
+  left: calc(var(--dialogue-side) + var(--dialogue-right-offset));
   right: var(--dialogue-side);
   z-index: 2;
   flex: 0 0 auto;
@@ -236,4 +239,21 @@ body.avatar-window #root {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+.companion-otp-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid #9bd7ac55;
+  border-radius: 8px;
+  background: #9bd7ac12;
+}
+.companion-otp-preview b {
+  font-size: 20px;
+  color: #ffffff;
+  white-space: nowrap;
 }

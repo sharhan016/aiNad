@@ -1,0 +1,30 @@
+{
+  "observedAt": "2026-10-17",
+  "searchUrl": "https://flycreative.in/wlweb/Flight/Search",
+  "requireVisibleUniqueMatch": true,
+  "form": {
+    "oneWay": "#ONE_WAY",
+    "roundTrip": "#ROUNDTRIP",
+    "multiCity": "#MULTICITY",
+    "origin": "[angucomplete-alt][ng-model=\"OriginID\"] input[placeholder=\"Select Origin City\"]",
+    "destination": "[angucomplete-alt][ng-model=\"DestinationID\"] input[placeholder=\"Select Destination City\"]",
+    "departure": "input[ng-model=\"OngoingDate\"]",
+    "returnDate": "input[ng-model=\"ReturnDate\"]",
+    "passengerToggle": "div[ng-click=\"TravellerDropdown()\"]",
+    "airlineToggle": "span[ng-click=\"toggleSelect()\"]",
+    "airlineFilter": "input[placeholder=\"Airline Name\"]",
+    "search": "input[type=\"submit\"][ng-click=\"Search()\"]"
+  },
+  "results": {
+    "itinerary": "[ng-repeat^=\"TripFlights in OnwardTrips\"]",
+    "fareWithinCard": "[ng-repeat=\"FlightFare in TripFlights.Fares\"]",
+    "segmentWithinCard": "[ng-repeat=\"lobjSegments in TripFlights.Segments\"]",
+    "detailsWithinCard": "[ng-click=\"CollapseDetail(ParentIndex,1)\"]",
+    "flightTabWithinCard": "[ng-click=\"selectedTab = 1\"]",
+    "fareTabWithinCard": "[ng-click=\"selectedTab = 2\"]",
+    "baggageTabWithinCard": "[ng-click=\"selectedTab = 3\"]",
+    "rulesWithinCard": "a[ng-click=\"GetFlightChangeRule(TripFlights,SearchKey,1,0);\"]"
+  },
+  "neverClickForExtraction": "[ng-click=\"SelectFlight($event,0,TripFlights);\"]",
+  "status": "Live DOM attributes inspected; not yet a production adapter or cross-session selector contract"
+}

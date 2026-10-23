@@ -4,13 +4,13 @@ import type { TaskEnvelope } from "@ainad/contracts";
 
 const task = { id: "task", revision: 1, status: "confirmed", type: "open_portal", payload: { type: "open_portal", portal: { id: "flycreative", spoken: "FlyCreative" } } } as TaskEnvelope;
 const callbacks = () => ({ running: vi.fn(), waiting: vi.fn(), completed: vi.fn(), failed: vi.fn() });
-function fixture(environment: NodeJS.ProcessEnv = { FLYCREATIVE_PORTAL_USERNAME: "test-user", FLYCREATIVE_PORTAL_PASSWORD: "test-secret" }) {
+function fixture(environment: NodeJS.ProcessEnv = { FLYCREATIVE_PORTAL_USERNAME: "test-user", FLYCREATIVE_PORTAL_PASSWORD: "test-secret" }, requestedTask = task) {
   const diagnostics: string[] = [];
   const runner = new FlyCreativeAuthRunner(environment, status => diagnostics.push(status));
   vi.spyOn(runner, "listen").mockResolvedValue();
   const internals = runner as unknown as { current?: { id: string }; peer: { write: ReturnType<typeof vi.fn> }; receive(message: unknown): void };
   internals.peer = { write: vi.fn() };
-  const cb = callbacks(); runner.start(task, cb);
+  const cb = callbacks(); runner.start(requestedTask, cb);
   return { runner, internals, cb, diagnostics };
 }
 describe("FlyCreative credential boundary", () => {
@@ -83,4 +83,18 @@ it("spoken OTP submission is separately configurable and disabled in Cancel mode
   cancel.internals.receive({ id: cancel.internals.current!.id, status: 'waiting_otp' });
   expect(() => cancel.runner.provideOtp('task', '5431', true)).toThrow('disabled');
   cancel.runner.cancel();
+});
+
+it("continues an authenticated flight task into search and returns validated offers", () => {
+  const flight = { ...task, type: 'flight_search', payload: { type:'flight_search', portal:{id:'flycreative',spoken:'FlyCreative'}, origin:{kind:'airport',canonical:'CNN',spoken:'Kannur'}, destination:{kind:'airport',canonical:'DXB',spoken:'Dubai'}, dateExpression:'2026-10-21',departureDate:'2026-10-21',timePreference:'any',timezone:'Asia/Kolkata' } } as TaskEnvelope;
+  const f = fixture({},flight), id=f.internals.current!.id;
+  f.internals.receive({id,status:'authenticated'});
+  f.internals.receive({id,status:'authenticated'});
+  const sent=f.internals.peer.write.mock.calls.map(([line])=>JSON.parse(line));
+  expect(sent.filter(m=>m.command==='flight_search')).toHaveLength(1);
+  expect(sent.find(m=>m.command==='flight_search').task).toEqual({origin:'CNN',destination:'DXB',date:'2026-10-21',nonstop:true});
+  expect(f.cb.completed).not.toHaveBeenCalled();
+  f.internals.receive({id,status:'search_completed',sourceUrl:'https://flycreative.in/wlweb/Flight/Search',results:[{airline:'Air India Express',flightNumber:'IX747',departure:'2026-10-21 09:10',arrival:'11:35',price:22490,currency:'INR',durationMinutes:235,stops:0}]});
+  expect(f.cb.completed).toHaveBeenCalledWith(['flycreative-authenticated','flycreative-search'],expect.objectContaining({results:[expect.objectContaining({portalId:'flycreative',price:22490,origin:'CNN',destination:'DXB'})]}));
+  expect(f.internals.current).toBeUndefined();
 });

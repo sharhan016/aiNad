@@ -296,3 +296,24 @@ it("does not deliver a late OTP after cancellation", async () => {
   c.cancel(); finish({ text: '5431' }); await pending;
   expect(consumer).not.toHaveBeenCalled();
 });
+
+it("shows an ephemeral OTP preview without logging or replacing the transcript", async () => {
+  const { c, events } = setup();
+  await c.initialize(); c.begin("auto"); await c.transcribe("test.wav");
+  const task = c.state.task!;
+  const transcript = c.state.originalTranscript;
+  vi.useFakeTimers();
+  try {
+    c.showOtpPreview("another-task", "5431");
+    expect(c.state.otpPreview).toBeUndefined();
+    c.showOtpPreview(task.id, "5431");
+    expect(c.state.otpPreview).toBe("5431");
+    expect(c.state.originalTranscript).toBe(transcript);
+    expect(JSON.stringify(events.emit.mock.calls)).not.toContain("5431");
+    vi.advanceTimersByTime(10_000);
+    expect(c.state.otpPreview).toBeUndefined();
+    c.showOtpPreview(task.id, "5431");
+    c.cancel();
+    expect(c.state.otpPreview).toBeUndefined();
+  } finally { vi.useRealTimers(); }
+});

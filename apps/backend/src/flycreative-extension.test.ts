@@ -15,6 +15,7 @@ async function extension(html: string, captchaTestOnly = false, fillCredentials 
   };
   const context = vm.createContext({
     chrome: { runtime, tabs: { query: async () => [{ id: 1, windowId: 2, url: "https://www.flycreative.in/b2bweb/info" }], update: async () => ({ id: 1, windowId: 2 }), get: async () => ({ status: "complete", url: "https://www.flycreative.in/b2bweb/info" }) }, windows: { update: vi.fn() }, scripting: { executeScript: async ({ func, args }: { func: (...args: unknown[]) => unknown; args: unknown[] }) => [{ result: await func(...args) }] } },
+    importScripts: () => {},
     document, location: { origin: "https://www.flycreative.in", pathname: "/b2bweb/info" },
     getComputedStyle, HTMLInputElement, Event, URL, setTimeout, setInterval: () => 1, clearInterval: vi.fn(),
   });
@@ -204,4 +205,22 @@ it("keeps a filled OTP ready while waiting for an explicit action", async () => 
   await vm.runInContext('observe()', f.context);
   expect(vm.runInContext('run.status', f.context)).toBe('otp_filled');
   expect(f.click).not.toHaveBeenCalled();
+});
+
+it('recognizes the signed-in dashboard on the bare FlyCreative origin', async () => {
+  const f = await extension('<a>Welcome: fixture agent</a><a>AIRLINE</a>');
+  vm.runInContext('location.origin="https://flycreative.in"; location.pathname="/wlweb/Account/Dashboard"',f.context);
+  expect(await vm.runInContext('pageOperation(1,"observe")',f.context)).toBe('authenticated');
+});
+it('does not send credentials into a wlweb page with no positive account marker', async () => {
+  const f = await extension('<input id="txtMobileNumber"><input id="txtPassword" type="password"><button>Login</button>');
+  vm.runInContext('location.origin="https://flycreative.in"; location.pathname="/wlweb/Account/Dashboard"',f.context);
+  expect(await vm.runInContext('pageOperation(1,"fill",{username:"fixture",password:"secret"})',f.context)).toBe('unknown');
+  expect((document.querySelector('#txtPassword') as HTMLInputElement).value).toBe('');
+});
+
+it('reports session expiry explicitly instead of claiming authentication', async () => {
+  const f = await extension('<p>Session expired</p>');
+  vm.runInContext('location.origin="https://flycreative.in"; location.pathname="/wlweb/Account/TimeOut"',f.context);
+  expect(await vm.runInContext('pageOperation(1,"observe")',f.context)).toBe('session_expired');
 });

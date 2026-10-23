@@ -1,9 +1,10 @@
+importScripts('flight-search.js');
 const HOST = 'org.ainad.flycreative';
 const HOME = 'https://www.flycreative.in/b2bweb/info';
 let port, run, timer, busy = false;
 let connection = 'disconnected';
 const allowed = raw => {
-  try { const url = new URL(raw); return url.origin === 'https://www.flycreative.in' && /^\/b2bweb(?:\/|$)/i.test(url.pathname); } catch { return false; }
+  try { const url = new URL(raw); return ['https://www.flycreative.in', 'https://flycreative.in'].includes(url.origin) && /^\/(?:b2bweb|wlweb)(?:\/|$)/i.test(url.pathname); } catch { return false; }
 };
 function report(status) {
   if (!run) return;
@@ -34,7 +35,7 @@ async function pageOperation(tabId, operation, credentials) {
   const results = await chrome.scripting.executeScript({
     target: { tabId }, world: 'ISOLATED',
     func: async (operation, credentials) => {
-      if (location.origin !== 'https://www.flycreative.in' || !/^\/b2bweb(?:\/|$)/i.test(location.pathname)) return { state: 'error' };
+      if (!['https://www.flycreative.in', 'https://flycreative.in'].includes(location.origin) || !/^\/(?:b2bweb|wlweb)(?:\/|$)/i.test(location.pathname)) return { state: 'error' };
       const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
       if (operation === 'otp_cancel_state') return { state: [...document.querySelectorAll('input[ng-model="LoginOTP"]')].some(visible) ? 'otp_still_visible' : 'otp_cancelled_test' };
       const mobile = [...document.querySelectorAll('#txtMobileNumber')].filter(visible);
@@ -42,8 +43,12 @@ async function pageOperation(tabId, operation, credentials) {
       const controls = [...document.querySelectorAll('a,button,input[type="submit"]')].filter(visible);
       const text = el => (el.textContent || el.getAttribute('value') || '').trim();
       // Positive signed-in signal is mandatory; missing login inputs alone is insufficient.
-      const signedIn = controls.some(el => /^(log\s*out|sign\s*out)$/i.test(text(el)) || /\/(logout|signout)(?:[/?#]|$)/i.test(el.getAttribute('href') || ''));
+      const portalPage = /^\/wlweb\/(?:Account\/Dashboard|Flight\/Search)$/i.test(location.pathname);
+      const portalMarker = [...document.querySelectorAll('a')].some(el => visible(el) && /^Welcome:/i.test(text(el)));
+      const signedIn = (portalPage && portalMarker) || controls.some(el => /^(log\s*out|sign\s*out)$/i.test(text(el)) || /\/(logout|signout)(?:[/?#]|$)/i.test(el.getAttribute('href') || ''));
       if (signedIn && mobile.length === 0 && passwords.length === 0) return { state: 'authenticated' };
+      if (/^\/wlweb\/Account\/TimeOut$/i.test(location.pathname)) return { state: 'session_expired' };
+      if (/^\/wlweb\//i.test(location.pathname)) return { state: 'unknown' };
       const otpFields = [...document.querySelectorAll('input[ng-model="LoginOTP"]')].filter(visible);
       if (otpFields.length > 0) {
         if (otpFields.length !== 1 || otpFields[0].getAttribute('maxlength') !== '4') return { state: 'unknown' };
@@ -161,7 +166,7 @@ async function observe() {
     }
     const state = await pageOperation(current.tabId, 'observe');
     if (run !== current) return;
-    if (state === 'authenticated' || state === 'error') { report(state); clearInterval(timer); }
+    if (state === 'authenticated' || state === 'error' || state === 'session_expired') { report(state); clearInterval(timer); }
     else if (current.otpSubmitted) report(state === 'waiting_verification' ? state : 'otp_submitted');
     else if (current.otpFilled && state === 'waiting_otp') report('otp_filled');
     else if (current.submitted) report(['waiting_verification', 'waiting_otp'].includes(state) ? state : current.otpSubmitted ? 'otp_submitted' : 'submitted');
@@ -190,9 +195,10 @@ async function handle(message) {
     clear();
     const current = { id: message.id, status: 'starting', filled: false, submitted: false, visualPauseMs: message.visualPauseMs === 2500 ? 2500 : 0, autoCaptcha: message.autoCaptcha === true, otpAction: message.otpAction, loginOtpCancelTest: message.loginOtpCancelTest === true, otpFillOnly: message.otpFillOnly === true, observeOnly: message.observeOnly === true, captchaTestOnly: message.captchaTestOnly === true, fillCredentials: message.fillCredentials === true };
     run = current;
-    const tabs = await chrome.tabs.query({ url: 'https://www.flycreative.in/*' });
-    const found = tabs.find(tab => allowed(tab.url));
-    const tab = found ? await chrome.tabs.update(found.id, { active: true }) : await chrome.tabs.create({ url: HOME, active: true });
+    const tabs = await chrome.tabs.query({ url: ['https://www.flycreative.in/*', 'https://flycreative.in/*'] });
+    const found = tabs.filter(tab => allowed(tab.url) && !/\/Account\/TimeOut/i.test(tab.url)).sort((a,b) => Number(/\/wlweb\//i.test(b.url)) - Number(/\/wlweb\//i.test(a.url)))[0];
+    const expired = tabs.find(tab => allowed(tab.url) && /\/Account\/TimeOut/i.test(tab.url));
+    const tab = found ? await chrome.tabs.update(found.id, { active: true }) : expired ? await chrome.tabs.update(expired.id, { url: HOME, active: true }) : await chrome.tabs.create({ url: HOME, active: true });
     if (run !== current) return;
     current.tabId = tab.id;
     await chrome.windows.update(tab.windowId, { focused: true });
@@ -201,6 +207,12 @@ async function handle(message) {
   }
   if (!run || run.id !== message.id) return;
   if (message.command === 'cancel') { clear(); return; }
+  if (message.command === 'flight_search') {
+    if (run.searchStarted || run.status !== 'authenticated') return;
+    run.searchStarted = true; clearInterval(timer);
+    void searchFlight(run, message.task).catch(error => { if (run?.id === message.id) report(error.message === 'session_expired' ? 'session_expired' : 'search_failed'); });
+    return;
+  }
   const current = run;
   if (current.observeOnly) return;
   if (current.captchaTestOnly) {
@@ -264,6 +276,55 @@ async function handle(message) {
       if (result?.state === 'captcha_image') port?.postMessage({ id: current.id, status: 'captcha_image', image: result.image }); else report('error');
     } else report(state);
   } else if (message.command === 'resume' && current.filled) await submit(current);
+}
+async function searchFlight(current, task) {
+  if (!task || !/^[A-Z]{3}$/.test(task.origin) || !/^[A-Z]{3}$/.test(task.destination) || !/^\d{4}-\d{2}-\d{2}$/.test(task.date) || typeof task.nonstop !== 'boolean') throw new Error('Invalid search');
+  const step = async operation => {
+    if (run !== current) throw new Error('Cancelled');
+    const tab = await chrome.tabs.get(current.tabId);
+    if (!allowed(tab.url)) throw new Error('Unexpected page');
+    if (/\/Account\/TimeOut/i.test(tab.url) || /\/b2bweb/i.test(new URL(tab.url).pathname)) throw new Error('session_expired');
+    if (tab.status !== 'complete') return { state: 'pending' };
+    const result = await chrome.scripting.executeScript({ target: { tabId: current.tabId }, world: 'ISOLATED', func: flycreativeFlightPage, args: [operation, task] });
+    if (run !== current) throw new Error('Cancelled');
+    return result[0]?.result || { state: 'pending' };
+  };
+  const wait = async (operation, accepted, timeout = 15000) => {
+    const end = Date.now() + timeout;
+    while (run === current && Date.now() < end) {
+      const result = await step(operation);
+      if (accepted.includes(result.state)) return result;
+      if (result.state === 'manual' || result.state === 'invalid_form') throw new Error('Form changed');
+      await new Promise(resolve => setTimeout(resolve, 400));
+    }
+    throw new Error('Search timeout');
+  };
+  const tab = await chrome.tabs.get(current.tabId);
+  if (!/^\/wlweb\/Flight\/Search$/i.test(new URL(tab.url).pathname)) await chrome.tabs.update(current.tabId, { url: new URL('/wlweb/Flight/Search', tab.url).href });
+  report('searching');
+  await wait('open_form', ['ready']); await wait('trip', ['ready']);
+  for (const airport of ['origin', 'destination']) {
+    const queried = await wait(airport + '_query', ['ready', 'queried']);
+    if (queried.state !== 'ready') await wait(airport + '_select', ['ready']);
+  }
+  const date = await wait('date_open', ['ready', 'opened']);
+  if (date.state !== 'ready') await wait('date_select', ['ready']);
+  await wait('submit', ['submitted']);
+  let last = '', stableSince = Date.now();
+  const end = Date.now() + 90000;
+  while (run === current && Date.now() < end) {
+    const result = await step('results');
+    if (result.state === 'results' || result.state === 'empty') {
+      const signature = (result.signature || result.state) + result.header;
+      if (signature !== last) { last = signature; stableSince = Date.now(); }
+      else if (Date.now() - stableSince >= 6000) {
+        port?.postMessage({ id: current.id, status: 'search_completed', results: result.results || [], sourceUrl: result.sourceUrl || new URL('/wlweb/Flight/Search', tab.url).href });
+        current.status = 'search_completed'; return;
+      }
+    } else { last = ''; stableSince = Date.now(); }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw new Error('Results timeout');
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;

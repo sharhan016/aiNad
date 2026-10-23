@@ -71,7 +71,23 @@ function airportsIn(text: string): Match[] {
   return found.sort((a, b) => a.index - b.index);
 }
 
+/** Correct “for” transcribed as 4 only immediately after a known route,
+ * before an English calendar date. Never apply this to OTP or arbitrary numbers. */
+export function normalizeFlightDateSpeech(text: string): string {
+  const airports = airportsIn(text);
+  if (airports.length !== 2) return text;
+  const destination = airports[1];
+  const end = destination.index + destination.spoken.length;
+  const tail = text.slice(end);
+  const corrected = tail.replace(
+    /^(\s*[,;:]?\s+)4\s*([1-9]|[12]\d|3[01])((?:st|nd|rd|th)?)\s+((?:of\s+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)\b)/i,
+    "$1for $2$3 $4",
+  );
+  return text.slice(0, end) + corrected;
+}
+
 export function extractKnownFlightMentions(text: string): KnownFlightMentions {
+  text = normalizeFlightDateSpeech(text);
   const airports = airportsIn(text);
   const unique = airports.filter(
     (airport, index) =>
@@ -173,6 +189,7 @@ export class KnownFirstIntentParser implements IntentParser {
 
   async parse(text: string, context: CommandContext, signal: AbortSignal) {
     signal.throwIfAborted();
+    text = normalizeFlightDateSpeech(text);
     const known = parseKnownIntent(text, this.defaultPortal);
     if (known) return known;
     const result = await this.fallback.parse(text, context, signal);

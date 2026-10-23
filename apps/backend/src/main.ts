@@ -20,6 +20,7 @@ import { ContextualIntentParser } from "./contextual-intent";
 import { PythonSpeech } from "./speech";
 import { BrowserSession } from "./browser-session";
 import { BrowserTaskRunner } from "./browser-runner";
+import { normalizeSpokenOtp } from "./spoken-otp";
 import { PortalTaskRunner } from "./task-runner";
 try {
   process.loadEnvFile(path.join(process.cwd(), ".env"));
@@ -168,7 +169,11 @@ async function handle(request: Request) {
       case "transcribe":
         audio = await ownedAudio(z.string().parse(request.params.audioPath));
         if (controller.isSensitiveRecording) {
-          await controller.transcribeSensitiveInput(audio, (taskId, text) => browser.provideSpokenOtp(taskId, text));
+          await controller.transcribeSensitiveInput(audio, (taskId, text) => {
+            const code = normalizeSpokenOtp(text);
+            browser.provideSpokenOtp(taskId, text);
+            controller.showOtpPreview(taskId, code);
+          });
         } else {
           await controller.transcribe(audio);
           startAutomationIfReady();

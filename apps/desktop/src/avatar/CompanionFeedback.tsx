@@ -84,6 +84,12 @@ export function CompanionFeedback({
       onPointerUp={stopPointer}
       onDoubleClick={(event) => event.stopPropagation()}
     >
+      {snapshot.otpPreview && (
+        <div className="companion-otp-preview" role="status">
+          <span>OTP heard</span>
+          <b>{snapshot.otpPreview.split("").join(" ")}</b>
+        </div>
+      )}
       {snapshot.stage === "recording" && (
         <>
           <strong>Listening</strong>

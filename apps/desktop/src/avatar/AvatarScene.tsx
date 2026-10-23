@@ -17,6 +17,9 @@ import {
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { AvatarState } from "./state";
 
+// Shared horizontal placement keeps the character and ground ring aligned.
+const CHARACTER_X = 0.55;
+
 const stateColor: Record<AvatarState, string> = {
   idle: "#8eb89a",
   listening: "#ef8e70",
@@ -144,7 +147,7 @@ function Character({ state }: { state: AvatarState }) {
 
   return (
     <group ref={root}>
-      <primitive object={vrm.scene} />
+      <primitive object={vrm.scene} position={[CHARACTER_X, 0, 0]} />
     </group>
   );
 }
@@ -161,7 +164,7 @@ function Presence({ state }: { state: AvatarState }) {
   return (
     <group
       ref={ring}
-      position={[0, -0.77, -0.08]}
+      position={[CHARACTER_X, -0.77, -0.08]}
       rotation={[-Math.PI / 2, 0, 0]}
     >
       <mesh>

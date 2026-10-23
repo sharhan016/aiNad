@@ -77,3 +77,7 @@ Launch aiNad with `AINAD_FLYCREATIVE_AUTO_CAPTCHA=true AINAD_FLYCREATIVE_OTP_ACT
 Make a complete spoken flight request naming FlyCreative. This currently runs authentication only, not a flight search. After the OTP prompt, hold Companion again and say four digits, e.g. “five four three one” or “OTP is five four three one”. The special local-speech path preserves the existing task and passes the spoken digits to it without invoking the intent parser/LLM or recording the code in transcript, conversation memory, snapshots or diagnostics. Ambiguous/non-four-digit speech is rejected and can be retried. It does not use any hardcoded OTP.
 
 In cancel mode the backend waits for the extension's OTP-fill acknowledgement before requesting Cancel. It completes the test only after verified popup dismissal and displays that no flight search or OTP submission occurred. Submission is blocked in both backend and extension while this mode is active. In submit mode the same task-scoped voice route can submit a supplied code once; real-code acceptance has not been tested.
+
+## Airline selector preference
+
+Leave the pre-search airline selector untouched at its default All Airlines setting. Do not open the picker, type an airline, select a carrier, or click Reset during automation. Airline preferences may be applied to extracted results without changing this search control.
