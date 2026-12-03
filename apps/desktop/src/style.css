@@ -163,6 +163,11 @@ header {
   background: #38251f;
   animation: listening 1.15s ease-in-out infinite;
 }
+.is-listening .pulse {
+  outline: calc(var(--level, 0) * 18px) solid #d47f6240;
+  outline-offset: 4px;
+  transition: outline-width 0.08s linear;
+}
 .is-listening .push-to-talk svg {
   stroke: #f2a98f;
 }

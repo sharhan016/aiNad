@@ -44,6 +44,8 @@ const status: Record<Snapshot["stage"], string> = {
   cancelled: "Ready",
   error: "Error",
 };
+// A release sooner than this is a tap: keep listening hands-free and stop on silence.
+const TAP_MS = 350;
 function Mic() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -60,12 +62,25 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
   const [language, setLanguage] = useState<Language>("auto");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [handsFree, setHandsFree] = useState(false);
+  const handsFreeRef = useRef(false),
+    pressedAt = useRef(0),
+    talkButton = useRef<HTMLButtonElement>(null);
   const held = useRef(false),
     startOperation = useRef<Promise<void> | null>(null),
     stateRef = useRef(state),
     languageRef = useRef(language);
   stateRef.current = state;
   languageRef.current = language;
+  const previousStage = useRef(state.stage);
+  useEffect(() => {
+    const wasRecording = previousStage.current === "recording";
+    previousStage.current = state.stage;
+    if (!wasRecording || state.stage === "recording") return;
+    handsFreeRef.current = false;
+    setHandsFree(false);
+    talkButton.current?.style.setProperty("--level", "0");
+  }, [state.stage]);
 
   async function run(action: () => Promise<unknown>) {
     setPending(true);
@@ -92,8 +107,15 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
     );
   }
   function press() {
+    if (handsFreeRef.current) {
+      handsFreeRef.current = false;
+      setHandsFree(false);
+      void run(() => bridge.stop());
+      return;
+    }
     if (held.current || !canStart(stateRef.current)) return;
     held.current = true;
+    pressedAt.current = Date.now();
     const started = bridge.start(languageRef.current);
     startOperation.current = started;
     void run(() => started);
@@ -103,6 +125,21 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
     held.current = false;
     const started = startOperation.current;
     startOperation.current = null;
+    if (Date.now() - pressedAt.current < TAP_MS) {
+      handsFreeRef.current = true;
+      setHandsFree(true);
+      void run(async () => {
+        try {
+          await started;
+          await bridge.handsFree();
+        } catch (value) {
+          handsFreeRef.current = false;
+          setHandsFree(false);
+          throw value;
+        }
+      });
+      return;
+    }
     void run(async () => {
       await started;
       await bridge.stop();
@@ -126,6 +163,11 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
             if (!disposed) setError(message);
           },
           (event) => (event === "pressed" ? press() : release()),
+          (rms) =>
+            talkButton.current?.style.setProperty(
+              "--level",
+              Math.min(1, rms * 8).toFixed(2),
+            ),
         );
         const snapshot = await bridge.snapshot();
         if (disposed) return unsubscribe();
@@ -140,6 +182,7 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
     return () => {
       disposed = true;
       held.current = false;
+      handsFreeRef.current = false;
       unsubscribe?.();
     };
   }, [bridge]);
@@ -179,9 +222,10 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
       </header>
       <section className="presence" aria-live="polite">
         <button
+          ref={talkButton}
           className="push-to-talk"
-          aria-label="Hold to talk"
-          disabled={!canStart(state) || pending}
+          aria-label={handsFree ? "Tap to stop" : "Hold to talk"}
+          disabled={!(canStart(state) || handsFree) || pending}
           onPointerDown={(event) => {
             event.currentTarget.setPointerCapture(event.pointerId);
             press();
@@ -204,8 +248,14 @@ export function App({ bridge = desktop }: { bridge?: Bridge }) {
           <span className="pulse">
             <Mic />
           </span>
-          <strong>{listening ? "Listening…" : "Hold to talk"}</strong>
-          <small>Control + Space</small>
+          <strong>
+            {listening
+              ? handsFree
+                ? "Listening… tap to stop"
+                : "Listening…"
+              : "Hold to talk"}
+          </strong>
+          <small>Control + Space · tap for hands-free</small>
         </button>
         <label className="language">
           <span>Language</span>

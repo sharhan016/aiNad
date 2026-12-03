@@ -7,6 +7,7 @@ export interface Bridge {
   snapshot(): Promise<Snapshot>;
   start(language: Language): Promise<void>;
   stop(): Promise<void>;
+  handsFree(): Promise<void>;
   cancel(): Promise<Snapshot>;
   edit(text: string): Promise<Snapshot>;
   parse(): Promise<Snapshot>;
@@ -21,6 +22,7 @@ export interface Bridge {
     state: (snapshot: Snapshot) => void,
     error: (message: string) => void,
     pushToTalk?: (state: "pressed" | "released") => void,
+    micLevel?: (rms: number) => void,
   ): Promise<() => void>;
 }
 export const desktop: Bridge = {
@@ -29,6 +31,7 @@ export const desktop: Bridge = {
   snapshot: () => invoke("snapshot"),
   start: (language) => invoke("start_recording", { language }),
   stop: () => invoke("stop_recording"),
+  handsFree: () => invoke("hands_free"),
   cancel: () => invoke("cancel"),
   edit: (text) => invoke("edit_transcript", { text }),
   parse: () => invoke("parse_task"),
@@ -40,7 +43,7 @@ export const desktop: Bridge = {
   startAvatarDrag: () => invoke("start_avatar_drag"),
   setAvatarFeedbackVisible: (visible) =>
     invoke("set_avatar_feedback_visible", { visible }),
-  async subscribe(state, error, pushToTalk) {
+  async subscribe(state, error, pushToTalk, micLevel) {
     const listeners: UnlistenFn[] = [];
     try {
       listeners.push(
@@ -54,6 +57,10 @@ export const desktop: Bridge = {
           await listen<"pressed" | "released">("ainad-push-to-talk", (e) =>
             pushToTalk(e.payload),
           ),
+        );
+      if (micLevel)
+        listeners.push(
+          await listen<number>("ainad-mic-level", (e) => micLevel(e.payload)),
         );
       return () => listeners.forEach((unlisten) => unlisten());
     } catch (e) {

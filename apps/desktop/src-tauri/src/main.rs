@@ -67,10 +67,14 @@ async fn start_recording(
         .call("begin", json!({"language":language}))
         .await?;
     let handle = app.clone();
+    let meter = app.clone();
     // Keep the lock while startup completes, so the completion callback cannot outrun registration.
     let started = {
         let mut slot = host.recording.lock().map_err(|_| "Recording unavailable")?;
-        match audio::start(host.audio_dir.path(), move |id, result| {
+        let level = move |rms: f32| {
+            let _ = meter.emit("ainad-mic-level", rms);
+        };
+        match audio::start(host.audio_dir.path(), level, move |id, result| {
             let app = handle.clone();
             tauri::async_runtime::spawn(async move {
                 let state = app.state::<Host>();
@@ -132,8 +136,20 @@ fn stop_recording(host: State<'_, Host>) -> Result<(), String> {
     let recording = host.recording.lock().map_err(|_| "Recording unavailable")?;
     if let Some(recording) = recording.as_ref() {
         recording
-            .stop
-            .send(true)
+            .commands
+            .send(audio::Command::Finish)
+            .map_err(|_| "Recording stopped".to_string())
+    } else {
+        Ok(())
+    }
+}
+#[tauri::command]
+fn hands_free(host: State<'_, Host>) -> Result<(), String> {
+    let recording = host.recording.lock().map_err(|_| "Recording unavailable")?;
+    if let Some(recording) = recording.as_ref() {
+        recording
+            .commands
+            .send(audio::Command::HandsFree)
             .map_err(|_| "Recording stopped".to_string())
     } else {
         Ok(())
@@ -142,7 +158,7 @@ fn stop_recording(host: State<'_, Host>) -> Result<(), String> {
 #[tauri::command]
 async fn cancel(host: State<'_, Host>) -> Result<Value, String> {
     if let Some(recording) = host.recording.lock().unwrap().take() {
-        let _ = recording.stop.send(false);
+        let _ = recording.commands.send(audio::Command::Discard);
     }
     host.backend.call("cancel", json!({})).await
 }
@@ -252,6 +268,7 @@ fn main() {
             snapshot,
             start_recording,
             stop_recording,
+            hands_free,
             cancel,
             edit_transcript,
             parse_task,
@@ -277,7 +294,7 @@ fn main() {
         tauri::RunEvent::Exit => {
             let host = handle.state::<Host>();
             if let Some(recording) = host.recording.lock().unwrap().take() {
-                let _ = recording.stop.send(false);
+                let _ = recording.commands.send(audio::Command::Discard);
             }
             tauri::async_runtime::block_on(host.backend.close());
         }

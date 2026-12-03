@@ -209,6 +209,16 @@ describe("task lifecycle", () => {
     expect(c.state.stage).toBe("error");
     expect(c.state.task).toBeNull();
   });
+  it("explains short and silent recordings", async () => {
+    const { c } = setup();
+    await c.initialize();
+    c.begin("en");
+    c.captureError("recording_too_short");
+    expect(c.state.message).toMatch(/longer than 1 second/);
+    c.begin("en");
+    c.captureError("no_speech");
+    expect(c.state.message).toMatch(/didn’t hear anything/);
+  });
   it("events do not contain user content", async () => {
     const { c, events } = setup();
     await c.initialize();

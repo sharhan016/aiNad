@@ -63,6 +63,7 @@ function createBridge(snapshot = base) {
     snapshot: vi.fn().mockResolvedValue(snapshot),
     start: vi.fn(),
     stop: vi.fn(),
+    handsFree: vi.fn(),
     cancel: vi.fn(),
     edit: vi.fn(),
     parse: vi.fn(),
@@ -109,10 +110,38 @@ it("starts on hotkey press and stops on release", async () => {
   });
   render(<App bridge={bridge.value} />);
   await screen.findByRole("button", { name: "Hold to talk" });
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
   bridge.hotkey("pressed");
   await waitFor(() => expect(bridge.value.start).toHaveBeenCalledWith("auto"));
+  now.mockReturnValue(2_000);
   bridge.hotkey("released");
   await waitFor(() => expect(bridge.value.stop).toHaveBeenCalled());
+  expect(bridge.value.handsFree).not.toHaveBeenCalled();
+  now.mockRestore();
+});
+
+it("switches a quick tap to hands-free and stops on the next tap", async () => {
+  const bridge = createBridge({
+    ...base,
+    stage: "idle",
+    task: null,
+    originalTranscript: "",
+    transcript: "",
+  });
+  render(<App bridge={bridge.value} />);
+  await screen.findByRole("button", { name: "Hold to talk" });
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  bridge.hotkey("pressed");
+  now.mockReturnValue(1_100);
+  bridge.hotkey("released");
+  await waitFor(() => expect(bridge.value.handsFree).toHaveBeenCalled());
+  expect(bridge.value.stop).not.toHaveBeenCalled();
+  expect(await screen.findByRole("button", { name: "Tap to stop" })).toBeTruthy();
+  bridge.hotkey("pressed");
+  await waitFor(() => expect(bridge.value.stop).toHaveBeenCalled());
+  bridge.hotkey("released");
+  expect(bridge.value.start).toHaveBeenCalledTimes(1);
+  now.mockRestore();
 });
 
 it("keeps confirmation only for consequential tasks", async () => {

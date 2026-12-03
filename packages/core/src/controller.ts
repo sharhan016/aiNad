@@ -419,7 +419,11 @@ export class Controller {
       "error",
       code === "microphone_disconnected"
         ? "Microphone disconnected. Reconnect it and record again."
-        : "Microphone unavailable. Check your microphone permission and input device.",
+        : code === "recording_too_short"
+          ? "Recordings must be longer than 1 second. Hold to talk, or tap once and speak."
+          : code === "no_speech"
+            ? "aiNad didn’t hear anything. Try again."
+            : "Microphone unavailable. Check your microphone permission and input device.",
     );
   }
   async close() {
